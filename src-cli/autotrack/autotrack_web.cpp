@@ -127,9 +127,9 @@ void AutoTrackApp::setup_webserver()
                 }
 
                 if (d_parameters.contains("fft_enable") && d_parameters["fft_enable"])
-                    fft = (std::string) "<h2>FFT</h2><img src=\"fft.jpeg?r=" + std::to_string(cache_buster) + "\" class=\"resp-img\" height=\"600\" width=\"600\" />";
+                    fft = (std::string) "<h2>FFT</h2><img id=\"img-fft\" src=\"fft.jpeg?r=" + std::to_string(cache_buster) + "\" class=\"resp-img\" height=\"600\" width=\"600\" />";
 
-                std::string schedule = (std::string) "<h2>Schedule</h2><img src=\"schedule.jpeg?r=" + std::to_string(cache_buster) + "\" class=\"resp-img\" height=\"80\" width=\"600\" />";
+                std::string schedule = (std::string) "<h2>Schedule</h2><img id=\"img-schedule\" src=\"schedule.jpeg?r=" + std::to_string(cache_buster) + "\" class=\"resp-img\" height=\"80\" width=\"600\" />";
 
                 std::string page = (std::string) "<h2>Device</h2><p>Hardware: <span class=\"fakeinput\">" +
                                    selected_src.name + "</span></p>" +
@@ -143,7 +143,7 @@ void AutoTrackApp::setup_webserver()
                                    std::to_string(source_ptr->get_frequency() / 1e6) +
                                    "</span> MHz</p>" +
                                    "<h2>Object Tracker</h2>" +
-                                   "<div class=\"image-div\"><img src=\"polarplot.jpeg?r=" + std::to_string(cache_buster) + "\" width=256 height=256/></div>" +
+                                   "<div class=\"image-div\"><img id=\"img-polarplot\" src=\"polarplot.jpeg?r=" + std::to_string(cache_buster) + "\" width=256 height=256/></div>" +
                                    "<p>Next AOS time: <span class=\"fakeinput\">" +
                                    timestamp_to_string(status["next_aos_time"].get<double>(), auto_scheduler.getAutoTrackCfg().use_localtime) +
                                    "</span>" +
@@ -187,42 +187,102 @@ void AutoTrackApp::setup_webserver()
             }
             else if (uri == "/")
             {
-                std::string page = (std::string) "<!DOCTYPE html><html lang=\"EN\"><head>" +
-                                   "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">" +
-                                   "<meta charset=\"utf-8\"><title>SatDump Status Page</title>" +
-                                   "<script type=\"text/javascript\">" +
-                                   "function xhr() {\n" +
-                                   "var http;\n" +
-                                   "if (window.XMLHttpRequest) {\n" +
-                                   "http = new XMLHttpRequest();\n" +
-                                   "} else {\n" +
-                                   "http = new ActiveXObject(\"Microsoft.XMLHTTP\");\n" +
-                                   "}" +
-                                   "var url = \"/status\";\n" +
-                                   "http.open(\"GET\", url, true);\n" +
-                                   "http.onreadystatechange = function() { \n" +
-                                   "if (http.readyState == 4 && http.status == 200) {\n" +
-                                   "document.getElementById('main-content').innerHTML = http.responseText;\n" +
-                                   "}\n" +
-                                   "}\n" +
-                                   "http.setRequestHeader(\"If-Modified-Since\", \"Sat, 1 Jan 2000 00:00:00 GMT\");\n" +
-                                   "http.send(null);\n" +
-                                   "}\n" +
-                                   "window.onload = function() {\n" +
-                                   "xhr();\n"
-                                   "setInterval(\"xhr()\", 1000)\n" +
-                                   "}\n" +
-                                   "</script>" +
-                                   "<!--[if lt IE 7 ]><style>body{width:600px;}</style><![endif]-->"
-                                   "<style>body{background-color:#111;font-family:sans-serif;color:#ddd;" +
-                                   "max-width:600px;margin-left:auto;margin-right:auto}h1{text-align:center}" +
-                                   "h2{padding:5px;border-radius:5px;background-color:#3e3e43}" +
-                                   ".fakeinput{padding:2px;border-radius:1px;background-color:#232526}" +
-                                   ".resp-img{max-width:100%;height:auto}img{vertical-align:middle}" +
-                                   ".true{color:#0f0}.false{color:red}.image-div{background-color:black;width:256px;height:256px;}</style></head>" +
-                                   "<div id=\"main-content\"><h2>Loading...</h2><p>If you see this, your browser does not support JavaScript. <a href=\"/status\">Click here</a> to view the status (you will need to refresh it manually) :)</p></div>" +
-                                   "</body></html>";
-                return page;
+                return R"HTML(<!DOCTYPE html><html lang="EN"><head><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta charset="utf-8"><title>SatDump Status Page</title><script type="text/javascript">
+var xhrBusy = false;
+var loading = {};
+var blobUrls = {};
+function refreshImg(imgEl, url) {
+  var key = imgEl.id;
+  if (!key || !url || loading[key]) return;
+  if (typeof fetch !== 'function' || typeof URL === 'undefined' || !URL.createObjectURL) {
+    loading[key] = true;
+    var fb = new Image();
+    fb.onload = fb.onerror = function() {
+      loading[key] = false;
+      if (fb.naturalWidth) { imgEl.setAttribute('data-url', url); imgEl.src = url; }
+    };
+    fb.src = url;
+    return;
+  }
+  loading[key] = true;
+  fetch(url, { cache: 'no-store' })
+    .then(function(r) { if (!r.ok) throw new Error(r.status); return r.blob(); })
+    .then(function(blob) {
+      var objUrl = URL.createObjectURL(blob);
+      var pre = new Image();
+      pre.src = objUrl;
+      var commit = function() {
+        var old = blobUrls[key];
+        blobUrls[key] = objUrl;
+        imgEl.setAttribute('data-url', url);
+        imgEl.src = objUrl;
+        if (old) URL.revokeObjectURL(old);
+        loading[key] = false;
+      };
+      var fail = function() {
+        URL.revokeObjectURL(objUrl);
+        loading[key] = false;
+      };
+      if (pre.decode) {
+        pre.decode().then(commit, function() {
+          if (pre.complete && pre.naturalWidth) commit(); else fail();
+        });
+      } else {
+        pre.onload = commit;
+        pre.onerror = fail;
+      }
+    })
+    .catch(function() { loading[key] = false; });
+}
+function applyStatus(html) {
+  var main = document.getElementById('main-content');
+  var doc = new DOMParser().parseFromString(html, 'text/html');
+  var nextKids = Array.prototype.slice.call(doc.body.children);
+  var same = main.children.length === nextKids.length;
+  if (same) {
+    for (var i = 0; i < nextKids.length; i++) {
+      if (main.children[i].tagName !== nextKids[i].tagName) { same = false; break; }
+    }
+  }
+  if (!same) {
+    main.innerHTML = '';
+    for (var j = 0; j < nextKids.length; j++) main.appendChild(nextKids[j]);
+    var imgs = main.querySelectorAll('img');
+    for (var k = 0; k < imgs.length; k++) imgs[k].setAttribute('data-url', imgs[k].getAttribute('src') || '');
+    return;
+  }
+  for (var m = 0; m < nextKids.length; m++) {
+    var cur = main.children[m], nxt = nextKids[m];
+    if (cur.tagName === 'IMG' || cur.querySelector('img')) continue;
+    if (cur.innerHTML !== nxt.innerHTML) cur.innerHTML = nxt.innerHTML;
+  }
+  var nextImgs = doc.body.querySelectorAll('img');
+  for (var n = 0; n < nextImgs.length; n++) {
+    var ni = nextImgs[n];
+    var ci = ni.id ? document.getElementById(ni.id) : null;
+    var url = ni.getAttribute('src');
+    if (ci && url && url !== ci.getAttribute('data-url')) refreshImg(ci, url);
+  }
+}
+function xhr() {
+  if (xhrBusy) return;
+  xhrBusy = true;
+  var http = window.XMLHttpRequest ? new XMLHttpRequest() : new ActiveXObject('Microsoft.XMLHTTP');
+  http.open('GET', '/status', true);
+  http.onreadystatechange = function() {
+    if (http.readyState === 4) {
+      xhrBusy = false;
+      if (http.status === 200) applyStatus(http.responseText);
+    }
+  };
+  http.setRequestHeader('If-Modified-Since', 'Sat, 1 Jan 2000 00:00:00 GMT');
+  http.send(null);
+}
+window.onload = function() {
+  xhr();
+  setInterval(xhr, 1000);
+};
+</script><!--[if lt IE 7 ]><style>body{width:600px;}</style><![endif]--><style>body{background-color:#111;font-family:sans-serif;color:#ddd;max-width:600px;margin-left:auto;margin-right:auto}h1{text-align:center}h2{padding:5px;border-radius:5px;background-color:#3e3e43}.fakeinput{padding:2px;border-radius:1px;background-color:#232526}.resp-img{max-width:100%;height:auto}img{vertical-align:middle}.true{color:#0f0}.false{color:red}.image-div{background-color:black;width:256px;height:256px;}</style></head><body><div id="main-content"><h2>Loading...</h2><p>If you see this, your browser does not support JavaScript. <a href="/status">Click here</a> to view the status (you will need to refresh it manually) :)</p></div></body></html>)HTML";
             }
             else
             {
