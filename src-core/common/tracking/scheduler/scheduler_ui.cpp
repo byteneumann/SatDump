@@ -166,6 +166,8 @@ namespace satdump
                     {
                         double cpass_xs = ((cpass.aos_time - curr_time) / (12.0 * 3600.0)) * d_pplot_size;
                         double cpass_xe = ((cpass.los_time - curr_time) / (12.0 * 3600.0)) * d_pplot_size;
+                        if (cpass_xs >= d_pplot_size)
+                            continue;
 
                         std::string name = "NORAD " + norad;
                         std::optional<TLE> this_tle = tle_registry->get_from_norad(norad);
@@ -217,6 +219,8 @@ namespace satdump
                         {
                             double cpass_xs = ((cpass.aos_time - curr_time) / (12.0 * 3600.0)) * d_pplot_size;
                             double cpass_xe = ((cpass.los_time - curr_time) / (12.0 * 3600.0)) * d_pplot_size;
+                            if (cpass_xs >= d_pplot_size)
+                                continue;
 
                             if (cpass_xs < 0)
                                 cpass_xs = 0;
@@ -437,6 +441,8 @@ namespace satdump
                     {
                         double cpass_xs = ((cpass.aos_time - curr_time) / (12.0 * 3600.0)) * d_pplot_size;
                         double cpass_xe = ((cpass.los_time - curr_time) / (12.0 * 3600.0)) * d_pplot_size;
+                        if (cpass_xs >= d_pplot_size)
+                            continue;
 
                         std::string name = general_tle_registry->get_from_norad(norad)->name;
 
@@ -476,6 +482,8 @@ namespace satdump
                         {
                             double cpass_xs = ((cpass.aos_time - curr_time) / (12.0 * 3600.0)) * d_pplot_size;
                             double cpass_xe = ((cpass.los_time - curr_time) / (12.0 * 3600.0)) * d_pplot_size;
+                            if (cpass_xs >= d_pplot_size)
+                                continue;
 
                             if (cpass_xs < 0)
                                 cpass_xs = 0;

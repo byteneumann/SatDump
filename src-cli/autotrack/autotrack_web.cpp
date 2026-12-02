@@ -163,7 +163,7 @@ void AutoTrackApp::setup_webserver()
                                    "</span> °<br />Elevation <span class=\"fakeinput\">" +
                                    svformat("%.2f", (status["sat_current_pos"]["el"].get<double>())) +
                                    "</span> °<br /> Range <span class=\"fakeinput\">" +
-                                   svformat("%.2f", (status["sat_current_range"].get<double>())) +
+                                   (status.contains("sat_current_range") ? svformat("%.2f", status["sat_current_range"].get<double>()) : std::string("N/A")) +
                                    "</span> km</p>" +
                                    "<h2>Rotator Control</h2>" +
                                    "<p>Status:" + rot_engaged +
