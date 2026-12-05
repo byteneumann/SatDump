@@ -165,6 +165,8 @@ namespace satdump
                     {
                         double cpass_xs = ((cpass.aos_time - curr_time) / (12.0 * 3600.0)) * d_pplot_size;
                         double cpass_xe = ((cpass.los_time - curr_time) / (12.0 * 3600.0)) * d_pplot_size;
+                        if (cpass_xs >= d_pplot_size)
+                            continue;
 
                         std::string name = "NORAD " + norad;
 #if 0
@@ -218,6 +220,8 @@ namespace satdump
                         {
                             double cpass_xs = ((cpass.aos_time - curr_time) / (12.0 * 3600.0)) * d_pplot_size;
                             double cpass_xe = ((cpass.los_time - curr_time) / (12.0 * 3600.0)) * d_pplot_size;
+                            if (cpass_xs >= d_pplot_size)
+                                continue;
 
                             if (cpass_xs < 0)
                                 cpass_xs = 0;
@@ -446,6 +450,8 @@ namespace satdump
                     {
                         double cpass_xs = ((cpass.aos_time - curr_time) / (12.0 * 3600.0)) * d_pplot_size;
                         double cpass_xe = ((cpass.los_time - curr_time) / (12.0 * 3600.0)) * d_pplot_size;
+                        if (cpass_xs >= d_pplot_size)
+                            continue;
 
                         std::string name = db_keplers->get_from_norad(norad)->name;
 
@@ -479,6 +485,8 @@ namespace satdump
                         {
                             double cpass_xs = ((cpass.aos_time - curr_time) / (12.0 * 3600.0)) * d_pplot_size;
                             double cpass_xe = ((cpass.los_time - curr_time) / (12.0 * 3600.0)) * d_pplot_size;
+                            if (cpass_xs >= d_pplot_size)
+                                continue;
 
                             if (cpass_xs < 0)
                                 cpass_xs = 0;

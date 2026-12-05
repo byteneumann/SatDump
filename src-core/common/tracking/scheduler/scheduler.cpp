@@ -96,11 +96,14 @@ namespace satdump
                 if (update)
                 {
                     updateAutotrackPasses(curr_time);
-                    TrackedObject obj;
-                    for (auto &v : enabled_satellites)
-                        if (v.norad == upcoming_satellite_passes_sel[0].norad)
-                            obj = v;
-                    eng_callback(autotrack_cfg, upcoming_satellite_passes_sel[0], obj);
+                    if (upcoming_satellite_passes_sel.size() > 0)
+                    {
+                        TrackedObject obj;
+                        for (auto &v : enabled_satellites)
+                            if (v.norad == upcoming_satellite_passes_sel[0].norad)
+                                obj = v;
+                        eng_callback(autotrack_cfg, upcoming_satellite_passes_sel[0], obj);
+                    }
                 }
             }
             else
@@ -120,7 +123,7 @@ namespace satdump
                     }
                 }
 
-                if (curr_time > upcoming_satellite_passes_sel[0].los_time && upcoming_satellite_passes_sel.size() > 0)
+                if (upcoming_satellite_passes_sel.size() > 0 && curr_time > upcoming_satellite_passes_sel[0].los_time)
                 {
                     if (autotrack_pass_has_started)
                     {
@@ -135,6 +138,7 @@ namespace satdump
                     autotrack_pass_has_started = false;
                     updateAutotrackPasses(curr_time);
 
+                    if (upcoming_satellite_passes_sel.size() > 0)
                     {
                         TrackedObject obj;
                         for (auto &v : enabled_satellites)
@@ -173,7 +177,7 @@ namespace satdump
             else
 #endif
             {
-                auto passes = getPassesForSatellite(obj.norad, curr_time, 12 * 3600, qth_lon, qth_lat, qth_alt);
+                auto passes = getPassesForSatellite(obj.norad, curr_time, 24 * 3600, qth_lon, qth_lat, qth_alt);
                 for (auto &pass : passes)
                     if (pass.max_elevation > obj.min_elevation)
                         upcoming_satellite_passes_all.push_back(pass);
