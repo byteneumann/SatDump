@@ -227,7 +227,11 @@ namespace generic_analog
             if (time(NULL) % 10 == 0 && lastTime != time(NULL))
             {
                 lastTime = time(NULL);
-                logger->info("Progress " + std::to_string(round(((double)progress / (double)filesize) * 1000.0) / 10.0) + "%%");
+                if (input_data_type == satdump::pipeline::DATA_FILE && filesize > 0)
+                    logger->info("Progress " + std::to_string(round(((double)progress / (double)filesize) * 1000.0) / 10.0) + "%%");
+                else if (output_to_file)
+                    logger->info("Recording live audio: " + std::to_string(final_data_size / 1024) + " KiB (" +
+                                 std::to_string(final_data_size / (audio_samplerate * sizeof(int16_t))) + " s)");
             }
         }
 
