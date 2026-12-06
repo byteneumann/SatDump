@@ -5,6 +5,12 @@
 #include "imgui/imgui.h"
 #include "logger.h"
 #include <volk/volk.h>
+#ifndef _WIN32
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
 
 namespace generic_analog
 {
@@ -30,6 +36,19 @@ namespace generic_analog
         if (d_parameters.contains("record_demod_audio"))
         {
             record_demod_audio = d_parameters["record_demod_audio"];
+        }
+
+        if (d_parameters.contains("udp_audio_port"))
+        {
+            udp_audio_port = d_parameters["udp_audio_port"];
+        }
+        if (d_parameters.contains("udp_audio_host"))
+        {
+            udp_audio_host = d_parameters["udp_audio_host"];
+        }
+        if (udp_audio_port > 0 && udp_audio_host.empty())
+        {
+            udp_audio_host = "127.0.0.1";
         }
 
         // modulation_type
@@ -116,6 +135,28 @@ namespace generic_analog
         if (output_to_file)
             wave_writer.write_header(audio_samplerate, 1);
 
+        int udp_sock = -1;
+#ifndef _WIN32
+        struct sockaddr_in udp_addr{};
+        if (udp_audio_port > 0 && !udp_audio_host.empty())
+        {
+            udp_addr.sin_family = AF_INET;
+            udp_addr.sin_port = htons(static_cast<uint16_t>(udp_audio_port));
+            if (inet_pton(AF_INET, udp_audio_host.c_str(), &udp_addr.sin_addr) == 1)
+            {
+                udp_sock = socket(AF_INET, SOCK_DGRAM, 0);
+                if (udp_sock >= 0)
+                    logger->info("Streaming live PCM audio over UDP to " + udp_audio_host + ":" + std::to_string(udp_audio_port));
+                else
+                    logger->warn("Failed to open UDP socket for audio streaming");
+            }
+            else
+            {
+                logger->warn("Invalid udp_audio_host IPv4 address: " + udp_audio_host);
+            }
+        }
+#endif
+
         std::shared_ptr<audio::AudioSink> audio_sink;
         if (input_data_type != satdump::pipeline::DATA_FILE && audio::has_sink())
         {
@@ -180,12 +221,26 @@ namespace generic_analog
             int final_out = audio::AudioSink::resample_s16(output_wav_buffer, output_wav_buffer_resamp, d_symbolrate, audio_samplerate, nout, 1);
             if (enable_audio && play_audio)
                 audio_sink->push_samples(output_wav_buffer_resamp, final_out);
+#ifndef _WIN32
+            if (udp_sock >= 0 && final_out > 0)
+            {
+                const char *ptr = reinterpret_cast<const char *>(output_wav_buffer_resamp);
+                size_t rem = static_cast<size_t>(final_out) * sizeof(int16_t);
+                while (rem > 0)
+                {
+                    size_t n = rem > 1400 ? 1400 : rem;
+                    sendto(udp_sock, ptr, n, 0, reinterpret_cast<const struct sockaddr *>(&udp_addr), sizeof(udp_addr));
+                    ptr += n;
+                    rem -= n;
+                }
+            }
+#endif
             if (output_to_file)
             {
                 data_out.write((char *)output_wav_buffer_resamp, final_out * sizeof(int16_t));
                 final_data_size += final_out * sizeof(int16_t);
             }
-            else
+            else if (udp_sock < 0)
             {
                 output_fifo->write((uint8_t *)output_wav_buffer_resamp, final_out * sizeof(int16_t));
             }
@@ -237,6 +292,10 @@ namespace generic_analog
 
         if (enable_audio)
             audio_sink->stop();
+#ifndef _WIN32
+        if (udp_sock >= 0)
+            close(udp_sock);
+#endif
 
         // Finish up WAV
         if (output_to_file)

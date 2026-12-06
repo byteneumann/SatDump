@@ -59,6 +59,18 @@
                 "value": true,
                 "name": "Record Audio from Demodulation",
                 "description": "Write the resulting audio signal after demodulation to a file."
+            },
+            "udp_audio_host": {
+                "type": "string",
+                "value": "127.0.0.1",
+                "name": "UDP Audio Host",
+                "description": "IPv4 target host for live 48 kHz S16LE PCM UDP streaming."
+            },
+            "udp_audio_port": {
+                "type": "int",
+                "value": 0,
+                "name": "UDP Audio Port",
+                "description": "UDP port for live 48 kHz S16LE PCM streaming (0 = disabled)."
             }
         },
         "work": {
