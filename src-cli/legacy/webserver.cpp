@@ -11,6 +11,7 @@ namespace webserver
     nng_http_handler *handler_html;
     nng_http_handler *handler_polarplot;
     nng_http_handler *handler_fft;
+    nng_http_handler *handler_fft_json;
     nng_http_handler *handler_schedule;
 
     bool is_active = false;
@@ -29,6 +30,9 @@ namespace webserver
     std::function<std::vector<uint8_t>()> handle_callback_fft = []() -> std::vector<uint8_t>
     { return {}; };
 
+    std::function<std::string()> handle_callback_fft_json = []() -> std::string
+    { return "{}"; };
+
     std::function<std::vector<uint8_t>()> handle_callback_schedule = []() -> std::vector<uint8_t>
     { return {}; };
 
@@ -43,6 +47,7 @@ namespace webserver
         nng_http_res_alloc(&res);
         nng_http_res_copy_data(res, jsonstr.c_str(), jsonstr.size());
         nng_http_res_set_header(res, "Content-Type", "application/json; charset=utf-8");
+        nng_http_res_set_header(res, "Cache-Control", "no-store");
         nng_aio_set_output(aio, 0, res);
         nng_aio_finish(aio, 0);
         request_mutex.unlock();
@@ -61,6 +66,7 @@ namespace webserver
         nng_http_res_alloc(&res);
         nng_http_res_copy_data(res, jsonstr.c_str(), jsonstr.size());
         nng_http_res_set_header(res, "Content-Type", "text/html; charset=utf-8");
+        nng_http_res_set_header(res, "Cache-Control", "no-store");
         nng_aio_set_output(aio, 0, res);
         nng_aio_finish(aio, 0);
         request_mutex.unlock();
@@ -95,6 +101,23 @@ namespace webserver
         nng_http_res_alloc(&res);
         nng_http_res_copy_data(res, img.data(), img.size());
         nng_http_res_set_header(res, "Content-Type", "image/jpeg");
+        nng_aio_set_output(aio, 0, res);
+        nng_aio_finish(aio, 0);
+        request_mutex.unlock();
+    }
+
+    // HTTP Handler for FFT JSON
+    void http_handle_fft_json(nng_aio *aio)
+    {
+        request_mutex.lock();
+
+        std::string jsonstr = handle_callback_fft_json();
+
+        nng_http_res *res;
+        nng_http_res_alloc(&res);
+        nng_http_res_copy_data(res, jsonstr.c_str(), jsonstr.size());
+        nng_http_res_set_header(res, "Content-Type", "application/json; charset=utf-8");
+        nng_http_res_set_header(res, "Cache-Control", "no-store");
         nng_aio_set_output(aio, 0, res);
         nng_aio_finish(aio, 0);
         request_mutex.unlock();
@@ -140,6 +163,10 @@ namespace webserver
             nng_http_handler_alloc(&handler_fft, "/fft.jpeg", http_handle_fft);
             nng_http_handler_set_method(handler_fft, "GET");
             nng_http_server_add_handler(http_server, handler_fft);
+
+            nng_http_handler_alloc(&handler_fft_json, "/api/fft", http_handle_fft_json);
+            nng_http_handler_set_method(handler_fft_json, "GET");
+            nng_http_server_add_handler(http_server, handler_fft_json);
 
             nng_http_handler_alloc(&handler_schedule, "/schedule.jpeg", http_handle_schedule);
             nng_http_handler_set_method(handler_schedule, "GET");

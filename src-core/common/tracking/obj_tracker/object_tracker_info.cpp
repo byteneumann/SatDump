@@ -1,4 +1,5 @@
 #include "common/utils.h"
+#include "init.h"
 #include "object_tracker.h"
 #include "utils/time.h"
 
@@ -14,6 +15,9 @@ namespace satdump
         else if (tracking_mode == TRACKING_SATELLITE)
             obj_name = satoptions[current_satellite_id];
         v["object_name"] = obj_name;
+        v["object_norad"] = (tracking_mode == TRACKING_SATELLITE && current_satellite_id >= 0 && current_satellite_id < (int)db_keplers->all_.size())
+                                ? db_keplers->all_[current_satellite_id].norad
+                                : 0;
         v["sat_current_pos"] = sat_current_pos;
 
         if (tracking_mode == TRACKING_SATELLITE && satellite_object != nullptr)
@@ -21,6 +25,7 @@ namespace satdump
             v["sat_azimuth_rate"] = satellite_observation_pos.azimuth_rate * RAD_TO_DEG;
             v["sat_elevation_rate"] = satellite_observation_pos.elevation_rate * RAD_TO_DEG;
             v["sat_current_range"] = satellite_observation_pos.range;
+            v["sat_range_rate"] = satellite_observation_pos.range_rate;
         }
 
         v["next_aos_time"] = next_aos_time;
@@ -32,14 +37,33 @@ namespace satdump
         else
             timeOffset = next_los_time - ctime;
 
+        v["current_time"] = ctime;
         v["next_event_in"] = timeOffset;
         v["next_event_is_aos"] = next_aos_time > ctime;
+        v["next_pass_min_range_rate"] = next_pass_min_range_rate;
+        v["next_pass_max_range_rate"] = next_pass_max_range_rate;
+        v["next_pass_max_el"] = next_pass_max_el;
 
+        v["rotator_connected"] = bool(rotator_handler && rotator_handler->is_connected());
         v["rotator_engaged"] = rotator_engaged;
         v["rotator_tracking"] = rotator_tracking;
         v["rot_current_pos"] = rot_current_pos;
         v["rot_current_req_pos"] = rot_current_req_pos;
 
+        return v;
+    }
+
+    nlohmann::json ObjectTracker::getPolarPlotData()
+    {
+        nlohmann::json v;
+        nlohmann::json pts = nlohmann::json::array();
+        upcoming_passes_mtx.lock();
+        for (const auto &pt : upcoming_pass_track)
+            pts.push_back({{"t", pt.time}, {"az", pt.az}, {"el", pt.el}, {"rr", pt.range_rate}});
+        v["aos_pos"] = sat_next_aos_pos;
+        v["los_pos"] = sat_next_los_pos;
+        upcoming_passes_mtx.unlock();
+        v["points"] = pts;
         return v;
     }
 

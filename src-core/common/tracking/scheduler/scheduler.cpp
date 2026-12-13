@@ -270,4 +270,84 @@ namespace satdump
         autotrack_cfg = v;
         upcoming_satellite_passes_mtx.unlock();
     }
+
+    nlohmann::json AutoTrackScheduler::getScheduleData(double curr_time)
+    {
+        nlohmann::json v;
+        upcoming_satellite_passes_mtx.lock();
+
+        v["engaged"] = autotrack_engaged;
+        v["multi_mode"] = autotrack_cfg.multi_mode;
+        v["min_elevation"] = autotrack_cfg.autotrack_min_elevation;
+        v["use_localtime"] = autotrack_cfg.use_localtime;
+
+        auto name_for_norad = [](int norad) -> std::string
+        {
+            auto tle = db_keplers->get_from_norad(norad);
+            return tle.has_value() ? tle->name : ("NORAD " + std::to_string(norad));
+        };
+
+        nlohmann::json tracked_arr = nlohmann::json::array();
+        for (const auto &obj : enabled_satellites)
+        {
+            nlohmann::json dls = nlohmann::json::array();
+            for (const auto &dl : obj.downlinks)
+            {
+                dls.push_back({
+                    {"frequency", dl.frequency},
+                    {"record", dl.record},
+                    {"live", dl.live},
+                    {"pipeline", dl.pipeline_selector ? dl.pipeline_selector->selected_pipeline.id : std::string("")},
+                });
+            }
+            tracked_arr.push_back({
+                {"norad", obj.norad},
+                {"name", name_for_norad(obj.norad)},
+                {"min_elevation", obj.min_elevation},
+                {"downlinks", dls},
+            });
+        }
+        v["tracked"] = tracked_arr;
+
+        auto is_selected_pass = [&](const SatellitePass &p) -> bool
+        {
+            for (const auto &sp : upcoming_satellite_passes_sel)
+                if (sp.norad == p.norad && std::abs(sp.aos_time - p.aos_time) < 1.0)
+                    return true;
+            return false;
+        };
+
+        nlohmann::json passes_arr = nlohmann::json::array();
+        int limit = std::min((int)upcoming_satellite_passes_all.size(), 60);
+        for (int i = 0; i < limit; i++)
+        {
+            const auto &p = upcoming_satellite_passes_all[i];
+            nlohmann::json freqs = nlohmann::json::array();
+            for (const auto &obj : enabled_satellites)
+            {
+                if (obj.norad == p.norad)
+                {
+                    for (const auto &dl : obj.downlinks)
+                        freqs.push_back(dl.frequency);
+                }
+            }
+            bool sel = autotrack_engaged ? is_selected_pass(p) : false;
+            bool active = (curr_time >= p.aos_time && curr_time <= p.los_time);
+            passes_arr.push_back({
+                {"norad", p.norad},
+                {"name", name_for_norad(p.norad)},
+                {"aos_time", p.aos_time},
+                {"los_time", p.los_time},
+                {"duration", std::max(0.0, p.los_time - p.aos_time)},
+                {"max_elevation", p.max_elevation},
+                {"selected", sel},
+                {"active", active},
+                {"frequencies", freqs},
+            });
+        }
+        v["passes"] = passes_arr;
+
+        upcoming_satellite_passes_mtx.unlock();
+        return v;
+    }
 } // namespace satdump

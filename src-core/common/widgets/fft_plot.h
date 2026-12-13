@@ -2,6 +2,7 @@
 
 #include "image/image.h"
 #include "imgui/imgui.h"
+#include "nlohmann/json.hpp"
 #include <mutex>
 #include <string>
 
@@ -32,6 +33,7 @@ namespace satdump
 
             void draw(ImVec2 size);
             image::Image drawImg(int size_x, int size_y);
+            nlohmann::json getData(int max_bins = 512);
 
             void set_size(int size)
             {

@@ -94,6 +94,10 @@ namespace satdump
         logger->trace("Update pass trajectory...");
 
         upcoming_pass_points.clear();
+        upcoming_pass_track.clear();
+        next_pass_min_range_rate = 0;
+        next_pass_max_range_rate = 0;
+        next_pass_max_el = 0;
         next_aos_time = 0;
         next_los_time = 0;
         northbound_cross = false;
@@ -176,6 +180,9 @@ namespace satdump
                             iter = i;
 
                     upcoming_pass_points.push_back({horizons_data[iter].az, horizons_data[iter].el});
+                    upcoming_pass_track.push_back({ctime, horizons_data[iter].az, horizons_data[iter].el, 0.0f});
+                    if (horizons_data[iter].el > next_pass_max_el)
+                        next_pass_max_el = horizons_data[iter].el;
                 }
             }
         }
@@ -243,12 +250,35 @@ namespace satdump
                 predict_observation observation_pos2;
 
                 double time_step = abs(next_los_time - next_aos_time) / 50.0;
+                bool first_pt = true;
 
-                for (double ctime = next_aos_time; ctime <= next_los_time; ctime += time_step)
+                if (time_step > 0.1)
                 {
-                    predict_orbit(satellite_object, &satellite_orbit2, predict_to_julian_double(ctime));
-                    predict_observe_orbit(satellite_observer_station, &satellite_orbit2, &observation_pos2);
-                    upcoming_pass_points.push_back({float(observation_pos2.azimuth * RAD_TO_DEG), float(observation_pos2.elevation * RAD_TO_DEG)});
+                    for (double ctime = next_aos_time; ctime <= next_los_time; ctime += time_step)
+                    {
+                        predict_orbit(satellite_object, &satellite_orbit2, predict_to_julian_double(ctime));
+                        predict_observe_orbit(satellite_observer_station, &satellite_orbit2, &observation_pos2);
+                        float az_deg = float(observation_pos2.azimuth * RAD_TO_DEG);
+                        float el_deg = float(observation_pos2.elevation * RAD_TO_DEG);
+                        float rr = float(observation_pos2.range_rate);
+                        upcoming_pass_points.push_back({az_deg, el_deg});
+                        upcoming_pass_track.push_back({ctime, az_deg, el_deg, rr});
+                        if (el_deg > next_pass_max_el)
+                            next_pass_max_el = el_deg;
+                        if (first_pt)
+                        {
+                            next_pass_min_range_rate = rr;
+                            next_pass_max_range_rate = rr;
+                            first_pt = false;
+                        }
+                        else
+                        {
+                            if (rr < next_pass_min_range_rate)
+                                next_pass_min_range_rate = rr;
+                            if (rr > next_pass_max_range_rate)
+                                next_pass_max_range_rate = rr;
+                        }
+                    }
                 }
             }
         }

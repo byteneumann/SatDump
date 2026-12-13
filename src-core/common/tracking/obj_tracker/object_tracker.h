@@ -28,6 +28,14 @@ namespace satdump
             NLOHMANN_DEFINE_TYPE_INTRUSIVE(SatAzEl, az, el);
         };
 
+        struct PassPoint
+        {
+            double time = 0;
+            float az = 0;
+            float el = 0;
+            float range_rate = 0;
+        };
+
     private: // QTH Config
         double qth_lon = 0;
         double qth_lat = 0;
@@ -114,6 +122,10 @@ namespace satdump
 
         std::mutex upcoming_passes_mtx;
         std::vector<SatAzEl> upcoming_pass_points;
+        std::vector<PassPoint> upcoming_pass_track;
+        double next_pass_min_range_rate = 0;
+        double next_pass_max_range_rate = 0;
+        float next_pass_max_el = 0;
         void updateNextPass(double current_time);
         float correctRotatorAzimuth(const float az);
 
@@ -154,6 +166,7 @@ namespace satdump
 
     public: // Functions
         nlohmann::json getStatus();
+        nlohmann::json getPolarPlotData();
         image::Image getPolarPlotImg(int size = 256);
 
         void setQTH(double qth_lon, double qth_lat, double qth_alt);

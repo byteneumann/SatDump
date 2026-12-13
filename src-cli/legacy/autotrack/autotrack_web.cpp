@@ -4,6 +4,30 @@
 #include "logger.h"
 #include "utils/format.h"
 #include "utils/time.h"
+#include <cmath>
+
+namespace
+{
+    std::string format_duration_hms(double seconds)
+    {
+        long long s = (long long)std::llround(std::abs(seconds));
+        long long d = s / 86400;
+        s %= 86400;
+        long long h = s / 3600;
+        s %= 3600;
+        long long m = s / 60;
+        s %= 60;
+        std::string out;
+        if (d > 0)
+            out += std::to_string(d) + "d ";
+        if (h > 0 || d > 0)
+            out += std::to_string(h) + "h ";
+        if (m > 0 || h > 0 || d > 0)
+            out += std::to_string(m) + "m ";
+        out += std::to_string(s) + "s";
+        return out;
+    }
+}
 
 void AutoTrackApp::setup_webserver()
 {
@@ -24,7 +48,19 @@ void AutoTrackApp::setup_webserver()
             live_pipeline_mtx.unlock();
 
             p["object_tracker"] = object_tracker.getStatus();
-            p["frequency"] = source_ptr->get_frequency();
+            p["frequency"] = source_ptr ? source_ptr->get_frequency() : frequency_hz;
+            p["server_time"] = satdump::getTime();
+            p["device"] = {
+                {"name", selected_src.name},
+                {"started", is_started},
+                {"samplerate", source_ptr ? source_ptr->get_samplerate() : current_samplerate},
+                {"frequency", source_ptr ? source_ptr->get_frequency() : frequency_hz},
+            };
+            p["polar_plot"] = object_tracker.getPolarPlotData();
+            p["schedule"] = auto_scheduler.getScheduleData(satdump::getTime());
+            p["fft_enabled"] = bool(fft_plot != nullptr);
+            if (d_settings.contains("qth"))
+                p["qth"] = d_settings["qth"];
 
             vfos_mtx.lock();
             if (vfo_list.size() > 0)
@@ -65,6 +101,7 @@ void AutoTrackApp::setup_webserver()
         };
 
         if (d_parameters.contains("fft_enable") && d_parameters["fft_enable"])
+        {
             webserver::handle_callback_fft = [this]() -> std::vector<uint8_t>
             {
                 if (!web_fft_is_enabled)
@@ -78,6 +115,26 @@ void AutoTrackApp::setup_webserver()
                 std::vector<uint8_t> vec = image::save_jpeg_mem(img);
                 return vec;
             };
+
+            webserver::handle_callback_fft_json = [this]() -> std::string
+            {
+                if (!web_fft_is_enabled)
+                {
+                    splitter->set_enabled("fft", true);
+                    web_fft_is_enabled = true;
+                    logger->trace("Enabling FFT");
+                }
+                web_last_fft_access = time(nullptr);
+                nlohmann::json d = fft_plot ? fft_plot->getData(512) : nlohmann::json::object();
+                if ((!d.contains("center_hz") || d["center_hz"].get<double>() == 0) && source_ptr)
+                    d["center_hz"] = (double)frequency_hz;
+                if ((!d.contains("bandwidth_hz") || d["bandwidth_hz"].get<double>() == 0) && source_ptr)
+                    d["bandwidth_hz"] = (double)current_samplerate;
+                d["sdr_started"] = is_started;
+                d["server_time"] = satdump::getTime();
+                return d.dump();
+            };
+        }
 
         webserver::handle_callback_schedule = [this]() -> std::vector<uint8_t>
         {
@@ -112,12 +169,12 @@ void AutoTrackApp::setup_webserver()
 
                 if (status["next_event_is_aos"].get<bool>() == true)
                 {
-                    aos_in = " (in <span class=\"fakeinput\">" + std::to_string((int)(status["next_event_in"].get<double>())) + "</span> seconds)";
+                    aos_in = " (in <span class=\"fakeinput\">" + format_duration_hms(status["next_event_in"].get<double>()) + "</span>)";
                     los_in = "";
                 }
                 else
                 {
-                    los_in = " (in <span class=\"fakeinput\">" + std::to_string((int)(status["next_event_in"].get<double>())) + "</span> seconds)";
+                    los_in = " (in <span class=\"fakeinput\">" + format_duration_hms(status["next_event_in"].get<double>()) + "</span>)";
                     aos_in = "";
                 }
 
@@ -125,14 +182,18 @@ void AutoTrackApp::setup_webserver()
                     fft = (std::string) "<h2>FFT</h2><img id=\"img-fft\" src=\"fft.jpeg?r=" + std::to_string(cache_buster) + "\" class=\"resp-img\" height=\"600\" width=\"600\" />";
 
                 std::string schedule = (std::string) "<h2>Schedule</h2><img id=\"img-schedule\" src=\"schedule.jpeg?r=" + std::to_string(cache_buster) + "\" class=\"resp-img\" height=\"80\" width=\"600\" />";
+                bool use_lt = auto_scheduler.getAutoTrackCfg().use_localtime;
+                std::string tz_lbl = use_lt ? " Local" : " UTC";
+                std::string now_str = satdump::timestamp_to_string(satdump::getTime(), use_lt) + tz_lbl;
 
                 std::string page =
-                    (std::string) "<h2>Device</h2><p>Hardware: <span class=\"fakeinput\">" + selected_src.name + "</span></p>" + "<p>Started: <span class=\"fakeinput\">" +
+                    (std::string) "<h2>Device</h2><p>Current time: <span class=\"fakeinput\">" + now_str + "</span></p>" +
+                    "<p>Hardware: <span class=\"fakeinput\">" + selected_src.name + "</span></p>" + "<p>Started: <span class=\"fakeinput\">" +
                     std::string(is_started ? "YES" : "NO") + "</span></p>" + "<p>Sample rate: <span class=\"fakeinput\">" + std::to_string(source_ptr->get_samplerate() / 1e6) + "</span> Msps</p>" +
                     "<p>Frequency: <span class=\"fakeinput\">" + std::to_string(source_ptr->get_frequency() / 1e6) + "</span> MHz</p>" + "<h2>Object Tracker</h2>" +
                     "<div class=\"image-div\"><img id=\"img-polarplot\" src=\"polarplot.jpeg?r=" + std::to_string(cache_buster) + "\" width=256 height=256/></div>" + "<p>Next AOS time: <span class=\"fakeinput\">" +
-                    satdump::timestamp_to_string(status["next_aos_time"].get<double>(), auto_scheduler.getAutoTrackCfg().use_localtime) + "</span>" + aos_in + "</p>" +
-                    "<p>Next LOS time: <span class=\"fakeinput\">" + satdump::timestamp_to_string(status["next_los_time"].get<double>(), auto_scheduler.getAutoTrackCfg().use_localtime) + "</span>" +
+                    satdump::timestamp_to_string(status["next_aos_time"].get<double>(), use_lt) + tz_lbl + "</span>" + aos_in + "</p>" +
+                    "<p>Next LOS time: <span class=\"fakeinput\">" + satdump::timestamp_to_string(status["next_los_time"].get<double>(), use_lt) + tz_lbl + "</span>" +
                     los_in + "</p>" + "<p>Current object: <span class=\"fakeinput\">" + status["object_name"].get<std::string>() + "</span></p>" + "<p>Current position:<br />" +
                     "Azimuth <span class=\"fakeinput\">" + satdump::svformat("%.2f", (status["sat_current_pos"]["az"].get<double>())) + "</span> °<br />Elevation <span class=\"fakeinput\">" +
                     satdump::svformat("%.2f", (status["sat_current_pos"]["el"].get<double>())) + "</span> °<br /> Range <span class=\"fakeinput\">" +
@@ -148,102 +209,667 @@ void AutoTrackApp::setup_webserver()
             }
             else if (uri == "/")
             {
-                return R"HTML(<!DOCTYPE html><html lang="EN"><head><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta charset="utf-8"><title>SatDump Status Page</title><script type="text/javascript">
-var xhrBusy = false;
-var loading = {};
-var blobUrls = {};
-function refreshImg(imgEl, url) {
-  var key = imgEl.id;
-  if (!key || !url || loading[key]) return;
-  if (typeof fetch !== 'function' || typeof URL === 'undefined' || !URL.createObjectURL) {
-    loading[key] = true;
-    var fb = new Image();
-    fb.onload = fb.onerror = function() {
-      loading[key] = false;
-      if (fb.naturalWidth) { imgEl.setAttribute('data-url', url); imgEl.src = url; }
-    };
-    fb.src = url;
-    return;
-  }
-  loading[key] = true;
-  fetch(url, { cache: 'no-store' })
-    .then(function(r) { if (!r.ok) throw new Error(r.status); return r.blob(); })
-    .then(function(blob) {
-      var objUrl = URL.createObjectURL(blob);
-      var pre = new Image();
-      pre.src = objUrl;
-      var commit = function() {
-        var old = blobUrls[key];
-        blobUrls[key] = objUrl;
-        imgEl.setAttribute('data-url', url);
-        imgEl.src = objUrl;
-        if (old) URL.revokeObjectURL(old);
-        loading[key] = false;
-      };
-      var fail = function() {
-        URL.revokeObjectURL(objUrl);
-        loading[key] = false;
-      };
-      if (pre.decode) {
-        pre.decode().then(commit, function() {
-          if (pre.complete && pre.naturalWidth) commit(); else fail();
-        });
-      } else {
-        pre.onload = commit;
-        pre.onerror = fail;
-      }
-    })
-    .catch(function() { loading[key] = false; });
+                return std::string(
+                    R"SD_HTML_HEAD(<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SatDump Live</title><style>
+:root{--bg:#0d1016;--panel:#151a23;--panel2:#1c222e;--line:#2b3446;--text:#e6edf7;--dim:#8e9ab0;--accent:#4cc9f0;--ok:#38d399;--warn:#f59e0b;--bad:#ef4444;--track:#fb923c;--sel:#ffffff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;font-size:14px;line-height:1.4}
+.wrap{max-width:1280px;margin:0 auto;padding:12px 16px 24px}
+header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;background:var(--panel);border:1px solid var(--line);border-radius:8px;margin-bottom:12px}
+.title-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.title{font-size:1.1rem;font-weight:700;letter-spacing:.02em}
+.pill{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;font-size:.75rem;font-weight:700;border:1px solid var(--line);background:var(--panel2);color:var(--dim)}
+.pill.live{border-color:var(--ok);color:var(--ok);background:rgba(56,211,153,.1)}
+.pill.aos{border-color:var(--warn);color:var(--warn);background:rgba(245,158,11,.14)}
+.pill.bad{border-color:var(--bad);color:var(--bad);background:rgba(239,68,68,.12)}
+.clock-box{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.clock{font-size:1rem;font-weight:700;color:var(--accent)}
+.btn-grp{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.btn{background:var(--panel2);color:var(--dim);border:none;border-right:1px solid var(--line);padding:4px 9px;font-size:.75rem;font-weight:600;cursor:pointer}
+.btn:last-child{border-right:none}
+.btn:hover{color:var(--text);background:#252d3c}
+.btn.on{background:var(--accent);color:#081018}
+.grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px;min-width:0}
+.c4{grid-column:span 4}.c5{grid-column:span 5}.c7{grid-column:span 7}.c8{grid-column:span 8}.c12{grid-column:span 12}
+@media(max-width:960px){.c4,.c5,.c7,.c8{grid-column:span 12}}
+.ch{display:flex;align-items:center;justify-content:space-between;gap:8px;border-bottom:1px solid var(--line);padding-bottom:6px;flex-wrap:wrap}
+.ch h2{margin:0;font-size:.82rem;text-transform:uppercase;letter-spacing:.08em;color:var(--dim)}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:.86rem}
+.kv dt{color:var(--dim)}
+.kv dd{margin:0;text-align:right;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-wrap:anywhere}
+.big-cd{font-size:1.35rem;font-weight:700;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--accent)}
+.tz{display:inline-block;padding:0 4px;margin-left:4px;font-size:.68rem;font-weight:700;border-radius:3px;background:var(--panel2);border:1px solid var(--line);color:var(--dim);vertical-align:middle}
+.polar-wrap{position:relative;width:100%;max-width:340px;margin:0 auto;aspect-ratio:1/1}
+.polar-wrap svg{width:100%;height:100%;display:block;cursor:crosshair;user-select:none}
+.fft-wrap{position:relative;width:100%;height:310px}
+.fft-wrap canvas{width:100%;height:100%;display:block;border-radius:6px;background:#090c11;border:1px solid var(--line);cursor:crosshair}
+.tl-wrap{position:relative;width:100%;overflow-x:auto}
+.tl-wrap svg{width:100%;min-width:560px;display:block}
+.tip{position:fixed;z-index:50;pointer-events:none;background:rgba(13,16,22,.96);border:1px solid var(--accent);border-radius:6px;padding:6px 8px;font-size:.78rem;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--text);white-space:pre;box-shadow:0 6px 20px rgba(0,0,0,.55);display:none}
+.legend{display:flex;flex-wrap:wrap;gap:10px;font-size:.75rem;color:var(--dim)}
+.lg-i{display:inline-flex;align-items:center;gap:5px}
+.lg-sw{width:10px;height:10px;border-radius:2px;display:inline-block}
+.tbl-wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:.82rem}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+th{color:var(--dim);font-size:.72rem;text-transform:uppercase;letter-spacing:.06em}
+td.num,th.num{text-align:right;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+tr.pass-row{cursor:pointer}
+tr.pass-row:hover{background:var(--panel2)}
+tr.pass-row.hl{background:rgba(76,201,240,.14)}
+tr.pass-row.act{background:rgba(245,158,11,.12)}
+.sub-muted{color:var(--dim);font-size:.78rem}
+</style></head><body><div class="wrap">
+<header>
+  <div class="title-row">
+    <span class="title">SatDump Live</span>
+    <span id="hdr-state" class="pill">LOADING</span>
+    <span id="hdr-hw" class="sub-muted"></span>
+  </div>
+  <div class="clock-box">
+    <span id="hdr-clock" class="clock">--:--:-- UTC</span>
+    <div class="btn-grp" title="Timestamp display timezone">
+      <button type="button" class="btn on" id="tz-utc">UTC</button>
+      <button type="button" class="btn" id="tz-loc">Local</button>
+    </div>
+    <a href="/status" class="sub-muted" style="text-decoration:none;border:1px solid var(--line);padding:3px 7px;border-radius:6px">Plain view</a>
+  </div>
+</header>
+)SD_HTML_HEAD")
+                + std::string(R"SD_HTML_BODY(<div class="grid">
+  <section class="card c4">
+    <div class="ch"><h2>Target &amp; Next Pass</h2><span id="t-cd-pill" class="pill">--</span></div>
+    <div id="t-cd" class="big-cd">--</div>
+    <dl class="kv">
+      <dt>Target</dt><dd id="t-name">--</dd>
+      <dt>Next AOS</dt><dd id="t-aos">--</dd>
+      <dt>Next LOS</dt><dd id="t-los">--</dd>
+      <dt>Max Elevation</dt><dd id="t-maxel">--</dd>
+      <dt>Az / El / Range</dt><dd id="t-pos">--</dd>
+      <dt>Live Doppler</dt><dd id="t-dop-live">--</dd>
+      <dt>Pass Doppler Range</dt><dd id="t-dop-rng">--</dd>
+    </dl>
+  </section>
+  <section class="card c4">
+    <div class="ch"><h2>SDR &amp; Decoder</h2><span id="d-started" class="pill">--</span></div>
+    <dl class="kv">
+      <dt>Hardware</dt><dd id="d-hw">--</dd>
+      <dt>Center Freq</dt><dd id="d-freq">--</dd>
+      <dt>Sample Rate</dt><dd id="d-sps">--</dd>
+      <dt>Recording</dt><dd id="d-rec">--</dd>
+    </dl>
+    <div id="d-vfos" class="sub-muted"></div>
+  </section>
+  <section class="card c4">
+    <div class="ch"><h2>Rotator</h2><span id="r-status" class="pill">--</span></div>
+    <dl class="kv">
+      <dt>Requested Az / El</dt><dd id="r-req">--</dd>
+      <dt>Actual Az / El</dt><dd id="r-act">--</dd>
+      <dt>Az / El Rate</dt><dd id="r-rate">--</dd>
+    </dl>
+  </section>
+
+  <section class="card c5">
+    <div class="ch"><h2>Sky Track (Az / El)</h2><span class="sub-muted">Hover for Az/El &amp; pass point</span></div>
+    <div class="polar-wrap"><svg id="polar-svg" viewBox="0 0 320 320"></svg></div>
+    <div class="legend">
+      <span class="lg-i"><span class="lg-sw" style="background:var(--track)"></span>Pass arc</span>
+      <span class="lg-i"><span class="lg-sw" style="background:var(--bad)"></span>Satellite</span>
+      <span class="lg-i"><span class="lg-sw" style="background:var(--accent)"></span>Rotator</span>
+    </div>
+  </section>
+  <section class="card c7" id="fft-card">
+    <div class="ch">
+      <h2>RF Spectrum (FFT)</h2>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+        <div class="btn-grp">
+          <button type="button" class="btn on" data-span="0">Full</button>
+          <button type="button" class="btn" data-span="200000">&plusmn;100 kHz</button>
+          <button type="button" class="btn" data-span="50000">&plusmn;25 kHz</button>
+        </div>
+        <button type="button" class="btn" id="fft-peak" style="border:1px solid var(--line);border-radius:6px">Peak Hold</button>
+      </div>
+    </div>
+    <div class="fft-wrap"><canvas id="fft-cv"></canvas></div>
+    <div id="fft-legend" class="legend"></div>
+  </section>
+
+  <section class="card c12">
+    <div class="ch">
+      <h2>Schedule Timeline</h2>
+      <div style="display:flex;gap:6px;align-items:center">
+        <div class="btn-grp">
+          <button type="button" class="btn on" data-win="43200">12h</button>
+          <button type="button" class="btn" data-win="86400">24h</button>
+        </div>
+      </div>
+    </div>
+    <div class="tl-wrap"><svg id="tl-svg"></svg></div>
+  </section>
+  <section class="card c12">
+    <div class="ch"><h2>Upcoming Passes</h2><span id="pass-count" class="sub-muted">--</span></div>
+    <div class="tbl-wrap">
+      <table>
+        <thead><tr><th>Satellite</th><th>Status</th><th>Countdown</th><th>AOS</th><th>LOS</th><th class="num">Duration</th><th class="num">Max El</th><th class="num">Freq</th></tr></thead>
+        <tbody id="pass-tbody"></tbody>
+      </table>
+    </div>
+  </section>
+</div>
+<div id="tip" class="tip"></div>
+</div>
+)SD_HTML_BODY")
+                + std::string(R"SD_HTML_SCRIPT(<script>
+(function(){
+'use strict';
+const C_KM_S=299792.458;
+const $=id=>document.getElementById(id);
+const tip=$('tip');
+let state=null,fftData=null,peakBins=null,showPeak=false;
+let spanHz=0,tlWinSec=43200,hoverSatKey='',tzMode='utc',tzInitialized=false,srvOffsetMs=0;
+let lastFftMeta={centerHz:0,bwHz:0,targetHz:0};
+
+const fmtNum=(v,d=2)=>Number.isFinite(v)?v.toFixed(d):'--';
+const fmtMhz=hz=>(Number(hz)/1e6).toFixed(4);
+const pad2=n=>n<10?'0'+n:''+n;
+function fmtDur(sec){
+  if(!Number.isFinite(sec))return '--';
+  const neg=sec<0;
+  let s=Math.round(Math.abs(sec));
+  const d=Math.floor(s/86400); s%=86400;
+  const h=Math.floor(s/3600); s%=3600;
+  const m=Math.floor(s/60); s%=60;
+  const parts=[];
+  if(d)parts.push(d+'d');
+  if(h||d)parts.push(h+'h');
+  if(m||h||d)parts.push(m+'m');
+  parts.push(s+'s');
+  return (neg?'-':'')+parts.join(' ');
 }
-function applyStatus(html) {
-  var main = document.getElementById('main-content');
-  var doc = new DOMParser().parseFromString(html, 'text/html');
-  var nextKids = Array.prototype.slice.call(doc.body.children);
-  var same = main.children.length === nextKids.length;
-  if (same) {
-    for (var i = 0; i < nextKids.length; i++) {
-      if (main.children[i].tagName !== nextKids[i].tagName) { same = false; break; }
+function fmtTs(epochSec,withDate=true){
+  if(!Number.isFinite(epochSec)||epochSec<=0)return '--';
+  const dt=new Date(epochSec*1000);
+  const utc=(tzMode==='utc');
+  const Y=utc?dt.getUTCFullYear():dt.getFullYear();
+  const M=pad2((utc?dt.getUTCMonth():dt.getMonth())+1);
+  const D=pad2(utc?dt.getUTCDate():dt.getDate());
+  const h=pad2(utc?dt.getUTCHours():dt.getHours());
+  const m=pad2(utc?dt.getUTCMinutes():dt.getMinutes());
+  const s=pad2(utc?dt.getUTCSeconds():dt.getSeconds());
+  const tag=utc?'UTC':'Local';
+  return (withDate?`${Y}-${M}-${D} `:'')+`${h}:${m}:${s} <span class="tz">${tag}</span>`;
+}
+function fmtTsPlain(epochSec){
+  if(!Number.isFinite(epochSec)||epochSec<=0)return '--';
+  const dt=new Date(epochSec*1000);
+  const utc=(tzMode==='utc');
+  const h=pad2(utc?dt.getUTCHours():dt.getHours());
+  const m=pad2(utc?dt.getUTCMinutes():dt.getMinutes());
+  const s=pad2(utc?dt.getUTCSeconds():dt.getSeconds());
+  return `${h}:${m}:${s} ${utc?'UTC':'Local'}`;
+}
+function fmtBytes(b){
+  if(!Number.isFinite(b)||b<=0)return '0 B';
+  const u=['B','KB','MB','GB'];let i=0;
+  while(b>=1024&&i<u.length-1){b/=1024;i++;}
+  return b.toFixed(i?1:0)+' '+u[i];
+}
+function showTip(x,y,txt){
+  tip.textContent=txt;tip.style.display='block';
+  const pad=12,w=tip.offsetWidth,h=tip.offsetHeight;
+  let left=x+pad,top=y+pad;
+  if(left+w>window.innerWidth-6)left=Math.max(6,x-w-pad);
+  if(top+h>window.innerHeight-6)top=Math.max(6,y-h-pad);
+  tip.style.left=left+'px';tip.style.top=top+'px';
+}
+function hideTip(){tip.style.display='none';}
+function satColor(norad){
+  const hues=[195,35,145,280,50,330,170,15,220,90];
+  return `hsl(${hues[Math.abs(norad)%hues.length]},82%,60%)`;
+}
+function targetFreqHz(){
+  const ot=state?.object_tracker||{}, sch=state?.schedule||{};
+  const passes=sch.passes||[], tracked=sch.tracked||[];
+  const norad=ot.object_norad||0;
+  const activeP=passes.find(p=>p.active&&p.frequencies?.length);
+  if(activeP)return activeP.frequencies[0];
+  const noradP=norad?passes.find(p=>p.norad===norad&&p.frequencies?.length):null;
+  if(noradP)return noradP.frequencies[0];
+  const selP=passes.find(p=>p.selected&&p.frequencies?.length)||passes.find(p=>p.frequencies?.length);
+  if(selP)return selP.frequencies[0];
+  const tr=norad?tracked.find(t=>t.norad===norad):tracked[0];
+  if(tr?.downlinks?.length)return tr.downlinks[0].frequency;
+  const vfoKeys=Object.keys(state?.vfos||{});
+  if(vfoKeys.length&&state.vfos[vfoKeys[0]]?.frequency)return state.vfos[vfoKeys[0]].frequency;
+  return state?.device?.frequency||state?.frequency||fftData?.center_hz||0;
+}
+function dopplerBandHz(f0){
+  const ot=state?.object_tracker||{};
+  let rrMin=ot.next_pass_min_range_rate||0, rrMax=ot.next_pass_max_range_rate||0;
+  let estimated=false;
+  if(rrMin===0&&rrMax===0&&f0>0){rrMin=-7.6;rrMax=7.6;estimated=true;}
+  return {dfLow:-f0*rrMax/C_KM_S,dfHigh:-f0*rrMin/C_KM_S,estimated};
+}
+
+function updateClock(){
+  const nowSec=(Date.now()+srvOffsetMs)/1000;
+  const dt=new Date(nowSec*1000), utc=(tzMode==='utc');
+  const txt=`${utc?dt.getUTCFullYear():dt.getFullYear()}-${pad2((utc?dt.getUTCMonth():dt.getMonth())+1)}-${pad2(utc?dt.getUTCDate():dt.getDate())} `
+    +`${pad2(utc?dt.getUTCHours():dt.getHours())}:${pad2(utc?dt.getUTCMinutes():dt.getMinutes())}:${pad2(utc?dt.getUTCSeconds():dt.getSeconds())} ${utc?'UTC':'Local'}`;
+  $('hdr-clock').textContent=txt;
+  if(state){
+    const ot=state.object_tracker||{};
+    const rem=ot.next_event_is_aos?(ot.next_aos_time-nowSec):(ot.next_los_time-nowSec);
+    if(Number.isFinite(rem)){
+      $('t-cd').textContent=(ot.next_event_is_aos?'AOS in ':'LOS in ')+fmtDur(Math.max(0,rem));
     }
   }
-  if (!same) {
-    main.innerHTML = '';
-    for (var j = 0; j < nextKids.length; j++) main.appendChild(nextKids[j]);
-    var imgs = main.querySelectorAll('img');
-    for (var k = 0; k < imgs.length; k++) imgs[k].setAttribute('data-url', imgs[k].getAttribute('src') || '');
-    return;
-  }
-  for (var m = 0; m < nextKids.length; m++) {
-    var cur = main.children[m], nxt = nextKids[m];
-    if (cur.tagName === 'IMG' || cur.querySelector('img')) continue;
-    if (cur.innerHTML !== nxt.innerHTML) cur.innerHTML = nxt.innerHTML;
-  }
-  var nextImgs = doc.body.querySelectorAll('img');
-  for (var n = 0; n < nextImgs.length; n++) {
-    var ni = nextImgs[n];
-    var ci = ni.id ? document.getElementById(ni.id) : null;
-    var url = ni.getAttribute('src');
-    if (ci && url && url !== ci.getAttribute('data-url')) refreshImg(ci, url);
-  }
 }
-function xhr() {
-  if (xhrBusy) return;
-  xhrBusy = true;
-  var http = window.XMLHttpRequest ? new XMLHttpRequest() : new ActiveXObject('Microsoft.XMLHTTP');
-  http.open('GET', '/status', true);
-  http.onreadystatechange = function() {
-    if (http.readyState === 4) {
-      xhrBusy = false;
-      if (http.status === 200) applyStatus(http.responseText);
-    }
+
+function renderStatus(){
+  if(!state)return;
+  const ot=state.object_tracker||{}, dev=state.device||{}, sch=state.schedule||{};
+  const nowSec=state.server_time||(Date.now()/1000);
+  const f0=targetFreqHz();
+  const isAos=!ot.next_event_is_aos&&ot.next_los_time>nowSec;
+  const hs=$('hdr-state');
+  if(!dev.started){hs.className='pill';hs.textContent='SDR IDLE';}
+  else if(isAos){hs.className='pill aos';hs.textContent='AOS ACTIVE';}
+  else{hs.className='pill live';hs.textContent='TRACKING';}
+  $('hdr-hw').textContent=dev.name||'';
+
+  const cdPill=$('t-cd-pill');
+  cdPill.className='pill '+(isAos?'aos':'live');
+  cdPill.textContent=isAos?'PASS IN PROGRESS':'NEXT PASS';
+  const rem=ot.next_event_is_aos?(ot.next_aos_time-nowSec):(ot.next_los_time-nowSec);
+  $('t-cd').textContent=(ot.next_aos_time>0||ot.next_los_time>0)?((ot.next_event_is_aos?'AOS in ':'LOS in ')+fmtDur(Math.max(0,rem))):'No pass scheduled';
+  $('t-name').textContent=ot.object_name+(ot.object_norad?` (#${ot.object_norad})`:'');
+  $('t-aos').innerHTML=fmtTs(ot.next_aos_time);
+  $('t-los').innerHTML=fmtTs(ot.next_los_time);
+  $('t-maxel').textContent=ot.next_pass_max_el>0?fmtNum(ot.next_pass_max_el,1)+'°':'--';
+  const pos=ot.sat_current_pos||{};
+  $('t-pos').textContent=`${fmtNum(pos.az,1)}° / ${fmtNum(pos.el,1)}° / ${ot.sat_current_range!=null?fmtNum(ot.sat_current_range,0)+' km':'--'}`;
+
+  if(f0>0&&ot.sat_range_rate!=null){
+    const df=-f0*ot.sat_range_rate/C_KM_S;
+    $('t-dop-live').textContent=`${(df>=0?'+':'')}${(df/1000).toFixed(2)} kHz (${fmtMhz(f0+df)} MHz)`;
+  }else{$('t-dop-live').textContent='--';}
+  if(f0>0){
+    const db=dopplerBandHz(f0);
+    $('t-dop-rng').textContent=`${(db.dfLow/1000).toFixed(2)} .. +${(db.dfHigh/1000).toFixed(2)} kHz`+(db.estimated?' (est)':'');
+  }else{$('t-dop-rng').textContent='--';}
+
+  const ds=$('d-started');
+  ds.className='pill '+(dev.started?'live':'');
+  ds.textContent=dev.started?'STARTED':'STANDBY';
+  $('d-hw').textContent=dev.name||'--';
+  $('d-freq').textContent=(dev.frequency||state.frequency)?fmtMhz(dev.frequency||state.frequency)+' MHz':'--';
+  $('d-sps').textContent=dev.samplerate?(dev.samplerate/1e6).toFixed(3)+' Msps':'--';
+  const rec=state.recording;
+  $('d-rec').textContent=rec?`${fmtBytes(rec.written_size)} (raw ${fmtBytes(rec.written_raw_size)})`:'Idle';
+  const vfos=state.vfos||{};
+  const vk=Object.keys(vfos);
+  $('d-vfos').textContent=vk.length?'VFOs: '+vk.map(k=>`${k} @ ${fmtMhz(vfos[k].frequency)} MHz`).join(' · '):'No active VFOs';
+
+  const rs=$('r-status');
+  if(!ot.rotator_connected){rs.className='pill';rs.textContent='NOT CONNECTED';}
+  else if(ot.rotator_tracking){rs.className='pill live';rs.textContent='TRACKING';}
+  else if(ot.rotator_engaged){rs.className='pill aos';rs.textContent='ENGAGED';}
+  else{rs.className='pill';rs.textContent='CONNECTED';}
+  const rq=ot.rot_current_req_pos||{}, ra=ot.rot_current_pos||{};
+  $('r-req').textContent=`${fmtNum(rq.az,1)}° / ${fmtNum(rq.el,1)}°`;
+  $('r-act').textContent=`${fmtNum(ra.az,1)}° / ${fmtNum(ra.el,1)}°`;
+  $('r-rate').textContent=(ot.sat_azimuth_rate!=null)?`${fmtNum(ot.sat_azimuth_rate,2)} / ${fmtNum(ot.sat_elevation_rate,2)} °/s`:'--';
+
+  renderPolar();
+  renderTimeline();
+  renderPassTable();
+  if(!state.fft_enabled&&$('fft-card'))$('fft-card').style.display='none';
+}
+)SD_HTML_SCRIPT")
+                + std::string(R"SD_HTML_SCRIPT2(
+function renderPolar(){
+  const svg=$('polar-svg');if(!svg||!state)return;
+  const cx=160,cy=160,R=132;
+  const azelXY=(az,el)=>{
+    const r=R*Math.max(0,Math.min(1,(90-Math.max(0,Math.min(90,el)))/90));
+    const rad=az*Math.PI/180;
+    return [cx+Math.sin(rad)*r, cy-Math.cos(rad)*r];
   };
-  http.setRequestHeader('If-Modified-Since', 'Sat, 1 Jan 2000 00:00:00 GMT');
-  http.send(null);
+  const ot=state.object_tracker||{}, pp=state.polar_plot||{};
+  const pts=pp.points||[];
+  let h=`<circle cx="${cx}" cy="${cy}" r="${R}" fill="#090c11" stroke="#2b3446" stroke-width="1.5"/>`;
+  [30,60].forEach(el=>{
+    const rr=R*(90-el)/90;
+    h+=`<circle cx="${cx}" cy="${cy}" r="${rr.toFixed(1)}" fill="none" stroke="#22303c" stroke-dasharray="3 3"/>`;
+    h+=`<text x="${cx+4}" y="${(cy-rr+11).toFixed(1)}" fill="#6d7c94" font-size="10">${el}°</text>`;
+  });
+  for(let a=0;a<360;a+=30){
+    const [x,y]=azelXY(a,0);
+    h+=`<line x1="${cx}" y1="${cy}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="#1b2432" stroke-width="1"/>`;
+  }
+  [['N',cx,cy-R-5,'middle'],['E',cx+R+8,cy+4,'start'],['S',cx,cy+R+13,'middle'],['W',cx-R-8,cy+4,'end']].forEach(([l,x,y,anc])=>{
+    h+=`<text x="${x}" y="${y}" fill="#9eb0ca" font-size="11" font-weight="700" text-anchor="${anc}">${l}</text>`;
+  });
+  if(pts.length>1){
+    const d=pts.map((p,i)=>{const [x,y]=azelXY(p.az,p.el);return (i?'L':'M')+x.toFixed(1)+','+y.toFixed(1);}).join(' ');
+    h+=`<path d="${d}" fill="none" stroke="#fb923c" stroke-width="2.5" stroke-linecap="round"/>`;
+    const pA=pts[0], pL=pts[pts.length-1];
+    let pMax=pA; pts.forEach(p=>{if(p.el>pMax.el)pMax=p;});
+    const [ax,ay]=azelXY(pA.az,pA.el),[lx,ly]=azelXY(pL.az,pL.el),[mx,my]=azelXY(pMax.az,pMax.el);
+    h+=`<circle cx="${ax.toFixed(1)}" cy="${ay.toFixed(1)}" r="4" fill="#38d399"/><text x="${(ax+6).toFixed(1)}" y="${(ay-4).toFixed(1)}" fill="#38d399" font-size="10" font-weight="700">AOS</text>`;
+    h+=`<circle cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" r="4" fill="#ef4444"/><text x="${(lx+6).toFixed(1)}" y="${(ly+4).toFixed(1)}" fill="#ef4444" font-size="10" font-weight="700">LOS</text>`;
+    h+=`<circle cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="3.5" fill="#fbbf24"/>`;
+  }
+  const sp=ot.sat_current_pos||{};
+  if(sp.el>0){
+    const [sx,sy]=azelXY(sp.az,sp.el);
+    h+=`<circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="6" fill="#ef4444" stroke="#fff" stroke-width="1.5"/>`;
+  }
+  if(ot.rotator_connected){
+    const ra=ot.rot_current_pos||{}, rq=ot.rot_current_req_pos||{};
+    const [rx,ry]=azelXY(ra.az,Math.max(0,ra.el));
+    h+=`<circle cx="${rx.toFixed(1)}" cy="${ry.toFixed(1)}" r="7" fill="none" stroke="#4cc9f0" stroke-width="2"/>`;
+    if(ot.rotator_engaged){
+      const [qx,qy]=azelXY(rq.az,Math.max(0,rq.el));
+      h+=`<path d="M${qx-6},${qy}h12M${qx},${qy-6}v12" stroke="#4cc9f0" stroke-width="1.5"/>`;
+    }
+  }
+  h+=`<g id="polar-cross" style="display:none"><circle id="polar-snap" r="5" fill="none" stroke="#fff" stroke-width="1.5"/></g>`;
+  svg.innerHTML=h;
 }
-window.onload = function() {
-  xhr();
-  setInterval(xhr, 1000);
+
+$('polar-svg').onmousemove=function(ev){
+  if(!state)return;
+  const r=this.getBoundingClientRect();
+  const x=(ev.clientX-r.left)*(320/r.width)-160, y=(ev.clientY-r.top)*(320/r.height)-160;
+  const dist=Math.hypot(x,y), R=132;
+  if(dist>R+12){hideTip();return;}
+  const clamped=Math.min(R,dist);
+  const el=90*(1-clamped/R);
+  let az=(Math.atan2(x,-y)*180/Math.PI+360)%360;
+  const pts=(state.polar_plot?.points)||[];
+  let best=null, bestD=999;
+  const f0=targetFreqHz();
+  for(const p of pts){
+    const pr=R*(90-Math.max(0,p.el))/90, rad=p.az*Math.PI/180;
+    const d=Math.hypot(Math.sin(rad)*pr-x,-Math.cos(rad)*pr-y);
+    if(d<bestD){bestD=d;best=p;}
+  }
+  const cross=$('polar-cross'),snap=$('polar-snap');
+  let txt=`Cursor: Az ${az.toFixed(1)}° · El ${el.toFixed(1)}°`;
+  if(best&&bestD<18){
+    const pr=R*(90-Math.max(0,best.el))/90, rad=best.az*Math.PI/180;
+    if(cross&&snap){snap.setAttribute('cx',(160+Math.sin(rad)*pr).toFixed(1));snap.setAttribute('cy',(160-Math.cos(rad)*pr).toFixed(1));cross.style.display='';}
+    const dop=f0>0?(-f0*best.rr/C_KM_S):0;
+    txt+=`\nPass @ ${fmtTsPlain(best.t)}\n  Az ${best.az.toFixed(1)}° · El ${best.el.toFixed(1)}°`+(f0>0?`\n  Doppler ${(dop>=0?'+':'')}${(dop/1000).toFixed(2)} kHz`:'');
+  }else if(cross){cross.style.display='none';}
+  showTip(ev.clientX,ev.clientY,txt);
 };
-</script><!--[if lt IE 7 ]><style>body{width:600px;}</style><![endif]--><style>body{background-color:#111;font-family:sans-serif;color:#ddd;max-width:600px;margin-left:auto;margin-right:auto}h1{text-align:center}h2{padding:5px;border-radius:5px;background-color:#3e3e43}.fakeinput{padding:2px;border-radius:1px;background-color:#232526}.resp-img{max-width:100%;height:auto}img{vertical-align:middle}.true{color:#0f0}.false{color:red}.image-div{background-color:black;width:256px;height:256px;}</style></head><body><div id="main-content"><h2>Loading...</h2><p>If you see this, your browser does not support JavaScript. <a href="/status">Click here</a> to view the status (you will need to refresh it manually) :)</p></div></body></html>)HTML";
+$('polar-svg').onmouseleave=function(){hideTip();const c=$('polar-cross');if(c)c.style.display='none';};
+
+function drawFft(hoverPx=null){
+  const cv=$('fft-cv');if(!cv)return;
+  const dpr=window.devicePixelRatio||1;
+  const rect=cv.getBoundingClientRect();
+  const W=Math.max(300,Math.floor(rect.width)), H=Math.max(200,Math.floor(rect.height));
+  if(cv.width!==Math.floor(W*dpr)||cv.height!==Math.floor(H*dpr)){cv.width=Math.floor(W*dpr);cv.height=Math.floor(H*dpr);}
+  const ctx=cv.getContext('2d');
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.fillStyle='#090c11';ctx.fillRect(0,0,W,H);
+
+  const d=fftData||{};
+  const bins=Array.isArray(d.bins)?d.bins:[];
+  const fullCenter=d.center_hz||state?.device?.frequency||state?.frequency||0;
+  const fullBw=d.bandwidth_hz||state?.device?.samplerate||0;
+  const f0=targetFreqHz();
+  const viewCenter=(spanHz>0&&f0>0)?f0:fullCenter;
+  const viewBw=(spanHz>0&&fullBw>0)?Math.min(spanHz,fullBw):fullBw;
+  lastFftMeta={centerHz:viewCenter,bwHz:viewBw,targetHz:f0};
+  const padL=46,padR=12,padT=14,padB=24,pw=W-padL-padR,ph=H-padT-padB;
+  const sMin=Number.isFinite(d.scale_min)?d.scale_min:-120;
+  const sMax=Number.isFinite(d.scale_max)?d.scale_max:0;
+  const xOfF=f=>viewBw>0?(padL+((f-(viewCenter-viewBw/2))/viewBw)*pw):(padL+pw/2);
+  const yOfDb=db=>padT+ph*(1-Math.max(0,Math.min(1,(db-sMin)/(sMax-sMin||1))));
+
+  ctx.strokeStyle='#1f2837';ctx.lineWidth=1;ctx.font='11px ui-monospace,monospace';ctx.fillStyle='#7e8ba3';
+  for(let g=0;g<=6;g++){
+    const db=sMin+(sMax-sMin)*(g/6),y=yOfDb(db);
+    ctx.beginPath();ctx.moveTo(padL,y);ctx.lineTo(W-padR,y);ctx.stroke();
+    ctx.fillText(Math.round(db)+' dB',4,y+4);
+  }
+  if(viewBw>0&&viewCenter>0){
+    for(let i=0;i<=8;i++){
+      const f=viewCenter-viewBw/2+(viewBw*i/8),x=xOfF(f);
+      ctx.beginPath();ctx.moveTo(x,padT);ctx.lineTo(x,padT+ph);ctx.stroke();
+      const lbl=(f/1e6).toFixed(viewBw<300000?4:3);
+      ctx.fillText(lbl,Math.max(padL,Math.min(W-56,x-20)),H-6);
+    }
+  }
+  if(f0>0&&viewBw>0){
+    const db=dopplerBandHz(f0);
+    const x1=Math.max(padL,xOfF(f0+db.dfLow)), x2=Math.min(W-padR,xOfF(f0+db.dfHigh));
+    if(x2>x1){
+      ctx.fillStyle='rgba(251,146,60,0.16)';ctx.fillRect(x1,padT,x2-x1,ph);
+      ctx.strokeStyle='rgba(251,146,60,0.65)';ctx.setLineDash([4,3]);
+      ctx.beginPath();ctx.moveTo(x1,padT);ctx.lineTo(x1,padT+ph);ctx.moveTo(x2,padT);ctx.lineTo(x2,padT+ph);ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    const xt=xOfF(f0);
+    if(xt>=padL&&xt<=W-padR){
+      ctx.strokeStyle='#fbbf24';ctx.lineWidth=1.5;ctx.setLineDash([5,3]);
+      ctx.beginPath();ctx.moveTo(xt,padT);ctx.lineTo(xt,padT+ph);ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle='#fbbf24';ctx.fillText('Nominal '+fmtMhz(f0),Math.min(W-120,xt+4),padT+12);
+    }
+    const ot=state?.object_tracker||{};
+    if(ot.sat_range_rate!=null&&((ot.sat_current_pos?.el||0)>0||(!ot.next_event_is_aos&&ot.next_los_time>(state.server_time||0)))){
+      const fLive=f0*(1-ot.sat_range_rate/C_KM_S), xl=xOfF(fLive);
+      if(xl>=padL&&xl<=W-padR){
+        ctx.strokeStyle='#38d399';ctx.lineWidth=2;
+        ctx.beginPath();ctx.moveTo(xl,padT);ctx.lineTo(xl,padT+ph);ctx.stroke();
+        ctx.fillStyle='#38d399';ctx.fillText('Doppler '+fmtMhz(fLive),Math.min(W-125,xl+4),padT+25);
+      }
+    }
+  }
+  for(const v of (d.vfos||[])){
+    const xv=xOfF(v.freq_hz);
+    if(xv>=padL&&xv<=W-padR){
+      ctx.strokeStyle='#ef4444';ctx.lineWidth=1.5;
+      ctx.beginPath();ctx.moveTo(xv,padT);ctx.lineTo(xv,padT+ph);ctx.stroke();
+      ctx.fillStyle='#ef4444';ctx.fillText('VFO',Math.min(W-35,xv+3),padT+ph-6);
+    }
+  }
+  const trace=(arr,col,lw)=>{
+    if(!arr||!arr.length||fullBw<=0||viewBw<=0)return;
+    ctx.strokeStyle=col;ctx.lineWidth=lw;ctx.beginPath();
+    let started=false;
+    for(let i=0;i<arr.length;i++){
+      const f=(fullCenter-fullBw/2)+((i+0.5)/arr.length)*fullBw;
+      if(f<viewCenter-viewBw/2||f>viewCenter+viewBw/2)continue;
+      const x=xOfF(f), y=yOfDb(arr[i]);
+      if(!started){ctx.moveTo(x,y);started=true;}else ctx.lineTo(x,y);
+    }
+    ctx.stroke();
+  };
+  if(showPeak&&peakBins)trace(peakBins,'rgba(245,158,11,0.55)',1.2);
+  trace(bins,'#4cc9f0',1.6);
+
+  if(bins.length===0){
+    ctx.fillStyle='#8e9ab0';ctx.font='13px system-ui,sans-serif';
+    ctx.fillText(d.sdr_started===false?'SDR is waiting for next pass (stop_sdr_when_idle)':'Waiting for FFT frames...',padL+16,padT+ph/2);
+  }
+  if(hoverPx&&hoverPx.x>=padL&&hoverPx.x<=W-padR&&hoverPx.y>=padT&&hoverPx.y<=padT+ph){
+    ctx.strokeStyle='rgba(255,255,255,0.45)';ctx.lineWidth=1;ctx.setLineDash([3,3]);
+    ctx.beginPath();ctx.moveTo(hoverPx.x,padT);ctx.lineTo(hoverPx.x,padT+ph);ctx.moveTo(padL,hoverPx.y);ctx.lineTo(W-padR,hoverPx.y);ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  if($('fft-legend')){
+    const parts=[`<span class="lg-i"><span class="lg-sw" style="background:#4cc9f0"></span>Live FFT</span>`];
+    if(showPeak)parts.push(`<span class="lg-i"><span class="lg-sw" style="background:#f59e0b"></span>Peak Hold</span>`);
+    if(f0>0){
+      const db=dopplerBandHz(f0);
+      parts.push(`<span class="lg-i"><span class="lg-sw" style="background:#fbbf24"></span>Target ${fmtMhz(f0)} MHz</span>`);
+      parts.push(`<span class="lg-i"><span class="lg-sw" style="background:rgba(251,146,60,.6)"></span>Doppler ${(db.dfLow/1000).toFixed(1)}..+${(db.dfHigh/1000).toFixed(1)} kHz</span>`);
+      parts.push(`<span class="lg-i"><span class="lg-sw" style="background:#38d399"></span>Live Doppler</span>`);
+    }
+    $('fft-legend').innerHTML=parts.join('');
+  }
+}
+
+$('fft-cv').onmousemove=function(ev){
+  const r=this.getBoundingClientRect();
+  const px=ev.clientX-r.left, py=ev.clientY-r.top;
+  drawFft({x:px,y:py});
+  const W=r.width,H=r.height,padL=46,padR=12,padT=14,padB=24,pw=W-padL-padR,ph=H-padT-padB;
+  if(px<padL||px>W-padR||py<padT||py>padT+ph||lastFftMeta.bwHz<=0){hideTip();return;}
+  const d=fftData||{};
+  const sMin=Number.isFinite(d.scale_min)?d.scale_min:-120, sMax=Number.isFinite(d.scale_max)?d.scale_max:0;
+  const f=(lastFftMeta.centerHz-lastFftMeta.bwHz/2)+((px-padL)/pw)*lastFftMeta.bwHz;
+  const curDb=sMax-((py-padT)/ph)*(sMax-sMin);
+  let binTxt='';
+  if(Array.isArray(d.bins)&&d.bins.length&&d.bandwidth_hz>0){
+    const idx=Math.floor(((f-(d.center_hz-d.bandwidth_hz/2))/d.bandwidth_hz)*d.bins.length);
+    if(idx>=0&&idx<d.bins.length)binTxt=`\nBin Level: ${d.bins[idx].toFixed(1)} dB`;
+  }
+  const dfTxt=lastFftMeta.targetHz>0?`\nΔf target: ${((f-lastFftMeta.targetHz)>=0?'+':'')}${((f-lastFftMeta.targetHz)/1000).toFixed(2)} kHz`:'';
+  showTip(ev.clientX,ev.clientY,`Freq: ${(f/1e6).toFixed(5)} MHz${dfTxt}\nCursor: ${curDb.toFixed(1)} dB${binTxt}`);
+};
+$('fft-cv').onmouseleave=function(){hideTip();drawFft(null);};
+
+function renderTimeline(){
+  const svg=$('tl-svg');if(!svg||!state)return;
+  const sch=state.schedule||{}, passes=sch.passes||[], tracked=sch.tracked||[];
+  const nowSec=state.server_time||(Date.now()/1000);
+  const sats=[]; const seen=new Set();
+  tracked.forEach(t=>{if(!seen.has(t.norad)){seen.add(t.norad);sats.push({norad:t.norad,name:t.name});}});
+  passes.forEach(p=>{if(!seen.has(p.norad)){seen.add(p.norad);sats.push({norad:p.norad,name:p.name});}});
+  const rowH=28,topH=22,padL=140,padR=16,W=900,pw=W-padL-padR,H=topH+Math.max(1,sats.length)*rowH+10;
+  svg.setAttribute('viewBox',`0 0 ${W} ${H}`);
+  let h=`<rect x="0" y="0" width="${W}" height="${H}" fill="#090c11" rx="6"/>`;
+  const stepSec=tlWinSec>43200?7200:3600;
+  const firstTick=Math.ceil(nowSec/stepSec)*stepSec;
+  for(let t=firstTick;t<=nowSec+tlWinSec;t+=stepSec){
+    const x=padL+((t-nowSec)/tlWinSec)*pw;
+    const dt=new Date(t*1000), utc=(tzMode==='utc');
+    const lbl=pad2(utc?dt.getUTCHours():dt.getHours())+':00';
+    h+=`<line x1="${x.toFixed(1)}" y1="${topH}" x2="${x.toFixed(1)}" y2="${H-4}" stroke="#1c2432"/>`;
+    h+=`<text x="${x.toFixed(1)}" y="15" fill="#7e8ba3" font-size="11" text-anchor="middle">${lbl}</text>`;
+  }
+  h+=`<line x1="${padL}" y1="${topH}" x2="${padL}" y2="${H-4}" stroke="#ef4444" stroke-width="1.5"/>`;
+  sats.forEach((s,idx)=>{
+    const y=topH+idx*rowH;
+    const col=satColor(s.norad);
+    h+=`<line x1="0" y1="${y}" x2="${W}" y2="${y}" stroke="#192130"/>`;
+    h+=`<text x="8" y="${y+18}" fill="${col}" font-size="11.5" font-weight="600">${s.name.slice(0,16)}</text>`;
+    passes.filter(p=>p.norad===s.norad).forEach(p=>{
+      const x1=Math.max(padL,padL+((p.aos_time-nowSec)/tlWinSec)*pw);
+      const x2=Math.min(W-padR,padL+((p.los_time-nowSec)/tlWinSec)*pw);
+      if(x2<=padL||x1>=W-padR)return;
+      const bw=Math.max(4,x2-x1), key=`${p.norad}_${Math.round(p.aos_time)}`;
+      const isHl=(hoverSatKey===key);
+      h+=`<rect class="tl-pass" data-k="${key}" x="${x1.toFixed(1)}" y="${y+4}" width="${bw.toFixed(1)}" height="${rowH-8}" rx="3" fill="${col}" fill-opacity="${p.selected||p.active?'.85':'.4'}" stroke="${isHl?'#4cc9f0':(p.selected||p.active?'#fff':'none')}" stroke-width="${isHl?2.5:(p.selected||p.active?1.5:0)}"/>`;
+    });
+  });
+  svg.innerHTML=h;
+  svg.querySelectorAll('.tl-pass').forEach(el=>{
+    const p=passes.find(x=>`${x.norad}_${Math.round(x.aos_time)}`===el.dataset.k);
+    if(!p)return;
+    el.onmousemove=ev=>{
+      const fStr=p.frequencies?.length?p.frequencies.map(f=>fmtMhz(f)+' MHz').join(', '):'';
+      showTip(ev.clientX,ev.clientY,`${p.name} (#${p.norad})\nAOS: ${fmtTsPlain(p.aos_time)}\nLOS: ${fmtTsPlain(p.los_time)}\nDur: ${fmtDur(p.duration)} · Max El: ${p.max_elevation.toFixed(1)}°${fStr?'\nFreq: '+fStr:''}`);
+    };
+    el.onmouseleave=hideTip;
+  });
+}
+
+function renderPassTable(){
+  const tb=$('pass-tbody'), pc=$('pass-count');
+  if(!tb||!state)return;
+  const sch=state.schedule||{}, passes=sch.passes||[];
+  const nowSec=state.server_time||(Date.now()/1000);
+  if(pc)pc.textContent=`${passes.length} pass(es) in next 24h · Min El ${fmtNum(sch.min_elevation||0,0)}°`;
+  let html='';
+  passes.forEach((p,idx)=>{
+    const key=`${p.norad}_${Math.round(p.aos_time)}`;
+    const col=satColor(p.norad);
+    let badge='<span class="pill">Queued</span>';
+    if(p.active)badge='<span class="pill aos">ACTIVE</span>';
+    else if(p.selected&&idx===0)badge='<span class="pill live">NEXT</span>';
+    else if(p.selected)badge='<span class="pill live">Selected</span>';
+    else if(sch.engaged)badge='<span class="pill">Overlap</span>';
+    const cd=p.active?('LOS '+fmtDur(Math.max(0,p.los_time-nowSec))):fmtDur(Math.max(0,p.aos_time-nowSec));
+    const freq=p.frequencies?.length?p.frequencies.map(fmtMhz).join(', ')+' MHz':'--';
+    html+=`<tr class="pass-row${p.active?' act':''}${hoverSatKey===key?' hl':''}" data-k="${key}">`
+      +`<td><span class="lg-sw" style="background:${col};margin-right:6px"></span>${p.name} <span class="sub-muted">#${p.norad}</span></td>`
+      +`<td>${badge}</td>`
+      +`<td class="num">${cd}</td>`
+      +`<td>${fmtTs(p.aos_time)}</td>`
+      +`<td>${fmtTs(p.los_time)}</td>`
+      +`<td class="num">${fmtDur(p.duration)}</td>`
+      +`<td class="num">${p.max_elevation.toFixed(1)}°</td>`
+      +`<td class="num">${freq}</td></tr>`;
+  });
+  if(!html)html='<tr><td colspan="8" class="sub-muted" style="text-align:center;padding:14px">No upcoming passes above min elevation</td></tr>';
+  tb.innerHTML=html;
+  tb.querySelectorAll('.pass-row').forEach(tr=>{
+    tr.onclick=()=>{hoverSatKey=(hoverSatKey===tr.dataset.k?'':tr.dataset.k);renderTimeline();renderPassTable();};
+  });
+}
+
+$('tz-utc').onclick=()=>{tzMode='utc';$('tz-utc').classList.add('on');$('tz-loc').classList.remove('on');updateClock();renderStatus();};
+$('tz-loc').onclick=()=>{tzMode='local';$('tz-loc').classList.add('on');$('tz-utc').classList.remove('on');updateClock();renderStatus();};
+document.querySelectorAll('[data-span]').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('[data-span]').forEach(x=>x.classList.remove('on'));
+  b.classList.add('on');spanHz=Number(b.dataset.span)||0;drawFft(null);
+});
+$('fft-peak').onclick=()=>{
+  showPeak=!showPeak;$('fft-peak').classList.toggle('on',showPeak);
+  if(!showPeak)peakBins=null; else if(fftData?.bins)peakBins=fftData.bins.slice();
+  drawFft(null);
+};
+document.querySelectorAll('[data-win]').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('[data-win]').forEach(x=>x.classList.remove('on'));
+  b.classList.add('on');tlWinSec=Number(b.dataset.win)||43200;renderTimeline();
+});
+
+async function pollApi(){
+  try{
+    const r=await fetch('/api',{cache:'no-store'});
+    if(!r.ok)return;
+    const j=await r.json();
+    state=j;
+    if(j.server_time)srvOffsetMs=j.server_time*1000-Date.now();
+    if(!tzInitialized&&j.schedule&&typeof j.schedule.use_localtime==='boolean'){
+      tzInitialized=true;
+      if(j.schedule.use_localtime){tzMode='local';$('tz-loc').classList.add('on');$('tz-utc').classList.remove('on');}
+    }
+    renderStatus();
+    drawFft(null);
+  }catch(_){}
+}
+async function pollFft(){
+  if(document.hidden||(state&&!state.fft_enabled))return;
+  try{
+    const r=await fetch('/api/fft',{cache:'no-store'});
+    if(!r.ok)return;
+    const j=await r.json();
+    fftData=j;
+    if(Array.isArray(j.bins)){
+      if(!peakBins||peakBins.length!==j.bins.length)peakBins=j.bins.slice();
+      else if(showPeak){for(let i=0;i<j.bins.length;i++)if(j.bins[i]>peakBins[i])peakBins[i]=j.bins[i];}
+    }
+    drawFft(null);
+  }catch(_){}
+}
+window.addEventListener('resize',()=>drawFft(null));
+pollApi();pollFft();
+setInterval(pollApi,1000);
+setInterval(pollFft,500);
+setInterval(updateClock,250);
+})();
+</script></body></html>)SD_HTML_SCRIPT2");
             }
             else
             {

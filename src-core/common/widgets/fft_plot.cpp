@@ -4,6 +4,8 @@
 #include "core/style.h"
 #include "image/text.h"
 #include "imgui/imgui_internal.h"
+#include <algorithm>
+#include <cmath>
 #include <string>
 
 namespace satdump
@@ -246,6 +248,56 @@ namespace satdump
 
             work_mutex.unlock();
             return img;
+        }
+
+        nlohmann::json FFTPlot::getData(int max_bins)
+        {
+            nlohmann::json v;
+            work_mutex.lock();
+            v["center_hz"] = frequency;
+            v["actual_sdr_hz"] = actual_sdr_freq;
+            v["bandwidth_hz"] = bandwidth;
+            v["scale_min"] = scale_min;
+            v["scale_max"] = scale_max;
+
+            nlohmann::json vfo_arr = nlohmann::json::array();
+            for (const auto &vfo : vfo_freqs)
+                vfo_arr.push_back({{"name", vfo.first}, {"freq_hz", vfo.second}});
+            v["vfos"] = vfo_arr;
+
+            nlohmann::json bins = nlohmann::json::array();
+            if (values != nullptr && values_size > 0)
+            {
+                int n_bins = std::min(values_size, std::max(64, max_bins));
+                double step = (double)values_size / (double)n_bins;
+                for (int i = 0; i < n_bins; i++)
+                {
+                    int start = (int)floor(i * step);
+                    int stop = (int)floor((i + 1) * step);
+                    if (stop <= start)
+                        stop = start + 1;
+                    if (stop > values_size)
+                        stop = values_size;
+                    float mx = scale_min;
+                    bool any = false;
+                    for (int k = start; k < stop; k++)
+                    {
+                        float val = values[k];
+                        if (std::isfinite(val))
+                        {
+                            if (!any || val > mx)
+                            {
+                                mx = val;
+                                any = true;
+                            }
+                        }
+                    }
+                    bins.push_back(std::round(mx * 10.0f) / 10.0f);
+                }
+            }
+            v["bins"] = bins;
+            work_mutex.unlock();
+            return v;
         }
     } // namespace widgets
 } // namespace satdump
