@@ -179,7 +179,7 @@ namespace satdump
             {
                 auto passes = getPassesForSatellite(obj.norad, curr_time, 24 * 3600, qth_lon, qth_lat, qth_alt);
                 for (auto &pass : passes)
-                    if (pass.max_elevation > obj.min_elevation)
+                    if (pass.max_elevation >= obj.min_elevation)
                         upcoming_satellite_passes_all.push_back(pass);
             }
         }

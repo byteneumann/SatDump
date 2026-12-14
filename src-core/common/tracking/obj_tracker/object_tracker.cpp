@@ -106,6 +106,21 @@ namespace satdump
         general_mutex.unlock();
     }
 
+    void ObjectTracker::setMinElevation(float min_el)
+    {
+        general_mutex.lock();
+        if (min_el < 0)
+            min_el = 0;
+        if (min_el > 90)
+            min_el = 90;
+        if (min_elevation != min_el)
+        {
+            min_elevation = min_el;
+            backend_needs_update = true;
+        }
+        general_mutex.unlock();
+    }
+
     void ObjectTracker::setRotator(std::shared_ptr<rotator::RotatorHandler> rot)
     {
         rotator_handler_mtx.lock();

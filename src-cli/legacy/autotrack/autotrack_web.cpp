@@ -461,9 +461,11 @@ function updateClock(){
   $('hdr-clock').textContent=txt;
   if(state){
     const ot=state.object_tracker||{};
-    const rem=ot.next_event_is_aos?(ot.next_aos_time-nowSec):(ot.next_los_time-nowSec);
-    if(Number.isFinite(rem)){
-      $('t-cd').textContent=(ot.next_event_is_aos?'AOS in ':'LOS in ')+fmtDur(Math.max(0,rem));
+    if(ot.next_aos_time>0||ot.next_los_time>0){
+      const rem=ot.next_event_is_aos?(ot.next_aos_time-nowSec):(ot.next_los_time-nowSec);
+      if(Number.isFinite(rem)){
+        $('t-cd').textContent=(ot.next_event_is_aos?'AOS in ':'LOS in ')+fmtDur(Math.max(0,rem));
+      }
     }
   }
 }
@@ -808,7 +810,8 @@ function renderPassTable(){
   if(!tb||!state)return;
   const sch=state.schedule||{}, passes=sch.passes||[];
   const nowSec=state.server_time||(Date.now()/1000);
-  if(pc)pc.textContent=`${passes.length} pass(es) in next 24h · Min El ${fmtNum(sch.min_elevation||0,0)}°`;
+  const mel=Number(sch.min_elevation||0), melStr=mel%1?mel.toFixed(1):mel.toFixed(0);
+  if(pc)pc.textContent=`${passes.length} pass(es) in next 24h · Min El ${melStr}°`;
   let html='';
   passes.forEach((p,idx)=>{
     const key=`${p.norad}_${Math.round(p.aos_time)}`;

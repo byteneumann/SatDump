@@ -28,7 +28,11 @@ namespace satdump
                 {
                     if (rotator_tracking)
                     {
-                        if (sat_current_pos.el > 0)
+                        double now_t = getTime();
+                        bool in_qualifying_pass = (min_elevation <= 0)
+                                                      ? (sat_current_pos.el > 0)
+                                                      : (sat_current_pos.el > 0 && next_aos_time > 0 && now_t >= next_aos_time && now_t <= next_los_time);
+                        if (in_qualifying_pass)
                         {
                             if (!rotator_rounding)
                             {

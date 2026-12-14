@@ -38,7 +38,7 @@ namespace satdump
                     //        if (horizons_data[i].timestamp < current_time)
                     //            iter = i;
 
-                    if (current_time > next_los_time)
+                    if (next_los_time > 0 && current_time > next_los_time)
                         updateNextPass(current_time);
 
                     horizons_interpolate(current_time, &sat_current_pos.az, &sat_current_pos.el);
@@ -51,7 +51,7 @@ namespace satdump
                     predict_orbit(satellite_object, &satellite_orbit, predict_to_julian_double(current_time));
                     predict_observe_orbit(satellite_observer_station, &satellite_orbit, &satellite_observation_pos);
 
-                    if (current_time > next_los_time)
+                    if (next_los_time > 0 && current_time > next_los_time)
                         updateNextPass(current_time);
 
                     sat_current_pos.az = satellite_observation_pos.azimuth * RAD_TO_DEG;
@@ -190,26 +190,80 @@ namespace satdump
         {
             if (predict_is_geosynchronous(satellite_object))
             {
+                predict_position geo_orbit;
+                predict_observation geo_obs;
+                predict_orbit(satellite_object, &geo_orbit, predict_to_julian_double(current_time));
+                predict_observe_orbit(satellite_observer_station, &geo_orbit, &geo_obs);
+                if (min_elevation > 0 && (geo_obs.elevation * RAD_TO_DEG) < min_elevation)
+                {
+                    next_aos_time = 0;
+                    next_los_time = 0;
+                    upcoming_passes_mtx.unlock();
+                    return;
+                }
                 next_aos_time = 0;
                 next_los_time = DBL_MAX;
                 upcoming_passes_mtx.unlock();
                 return;
             }
 
-            // Get next LOS
-            predict_observation next_aos, next_los;
-            next_aos = next_los = predict_next_los(satellite_observer_station, satellite_object, predict_to_julian_double(getTime()));
+            // Find the next pass whose peak elevation meets min_elevation
+            predict_observation next_aos{}, next_los{};
+            double search_time = current_time;
+            const double search_limit = current_time + 7.0 * 86400.0;
+            bool found_pass = false;
 
-            // Calculate the AOS before that LOS
-            next_aos_time = next_los_time = predict_from_julian(next_los.time);
-            do
+            for (int iter = 0; iter < 200 && search_time < search_limit; iter++)
             {
-                next_aos = predict_next_aos(satellite_observer_station, satellite_object, predict_to_julian_double(next_aos_time));
-                next_aos_time -= 10;
-            } while (predict_from_julian(next_aos.time) >= next_los_time);
+                next_los = predict_next_los(satellite_observer_station, satellite_object, predict_to_julian_double(search_time));
+                double cand_los_time = predict_from_julian(next_los.time);
+                if (cand_los_time <= search_time - 1.0)
+                    break;
 
-            next_los_time = predict_from_julian(next_los.time);
-            next_aos_time = predict_from_julian(next_aos.time);
+                double cand_aos_time = cand_los_time;
+                do
+                {
+                    next_aos = predict_next_aos(satellite_observer_station, satellite_object, predict_to_julian_double(cand_aos_time));
+                    cand_aos_time -= 10;
+                } while (predict_from_julian(next_aos.time) >= cand_los_time);
+
+                cand_los_time = predict_from_julian(next_los.time);
+                cand_aos_time = predict_from_julian(next_aos.time);
+
+                float cand_max_el = 0;
+                predict_position cand_orbit;
+                predict_observation cand_obs;
+                double cand_step = std::abs(cand_los_time - cand_aos_time) / 50.0;
+                if (cand_step > 0.1)
+                {
+                    for (double ctime = cand_aos_time; ctime <= cand_los_time; ctime += cand_step)
+                    {
+                        predict_orbit(satellite_object, &cand_orbit, predict_to_julian_double(ctime));
+                        predict_observe_orbit(satellite_observer_station, &cand_orbit, &cand_obs);
+                        float el_deg = float(cand_obs.elevation * RAD_TO_DEG);
+                        if (el_deg > cand_max_el)
+                            cand_max_el = el_deg;
+                    }
+                }
+
+                if (min_elevation <= 0 || cand_max_el >= min_elevation)
+                {
+                    next_aos_time = cand_aos_time;
+                    next_los_time = cand_los_time;
+                    found_pass = true;
+                    break;
+                }
+
+                search_time = cand_los_time + 1.0;
+            }
+
+            if (!found_pass)
+            {
+                next_aos_time = 0;
+                next_los_time = 0;
+                upcoming_passes_mtx.unlock();
+                return;
+            }
 
             sat_next_aos_pos.az = next_aos.azimuth * RAD_TO_DEG;
             sat_next_aos_pos.el = 0;

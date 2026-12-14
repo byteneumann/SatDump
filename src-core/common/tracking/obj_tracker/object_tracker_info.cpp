@@ -32,14 +32,16 @@ namespace satdump
         v["next_los_time"] = next_los_time;
 
         double timeOffset = 0, ctime = getTime();
-        if (next_aos_time > ctime)
-            timeOffset = next_aos_time - ctime;
-        else
-            timeOffset = next_los_time - ctime;
+        bool is_aos = true;
+        if (next_aos_time > 0 || next_los_time > 0)
+        {
+            is_aos = next_aos_time > ctime;
+            timeOffset = is_aos ? (next_aos_time - ctime) : (next_los_time - ctime);
+        }
 
         v["current_time"] = ctime;
         v["next_event_in"] = timeOffset;
-        v["next_event_is_aos"] = next_aos_time > ctime;
+        v["next_event_is_aos"] = is_aos;
         v["next_pass_min_range_rate"] = next_pass_min_range_rate;
         v["next_pass_max_range_rate"] = next_pass_max_range_rate;
         v["next_pass_max_el"] = next_pass_max_el;

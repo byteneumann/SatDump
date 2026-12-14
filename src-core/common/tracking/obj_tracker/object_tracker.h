@@ -126,6 +126,7 @@ namespace satdump
         double next_pass_min_range_rate = 0;
         double next_pass_max_range_rate = 0;
         float next_pass_max_el = 0;
+        float min_elevation = 0;
         void updateNextPass(double current_time);
         float correctRotatorAzimuth(const float az);
 
@@ -171,6 +172,8 @@ namespace satdump
 
         void setQTH(double qth_lon, double qth_lat, double qth_alt);
         void setObject(TrackingMode mode, int objid);
+        void setMinElevation(float min_el);
+        float getMinElevation() const { return min_elevation; }
         void setRotator(std::shared_ptr<rotator::RotatorHandler> rot);
         void setRotatorEngaged(bool v);
         void setRotatorTracking(bool v);

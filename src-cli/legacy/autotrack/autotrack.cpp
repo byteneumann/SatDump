@@ -135,7 +135,10 @@ AutoTrackApp::AutoTrackApp(nlohmann::json settings, nlohmann::json parameters, s
 
     auto_scheduler.setTracked(enabled_satellites);
     object_tracker.setRotatorConfig(rotator_algo_cfg);
-    auto_scheduler.setAutoTrackCfg(getValueOrDefault<satdump::AutoTrackCfg>(settings["tracking"]["autotrack_cfg"], satdump::AutoTrackCfg()));
+    auto autotrack_cfg = getValueOrDefault<satdump::AutoTrackCfg>(settings["tracking"]["autotrack_cfg"], satdump::AutoTrackCfg());
+    auto_scheduler.setAutoTrackCfg(autotrack_cfg);
+    object_tracker.setMinElevation(autotrack_cfg.autotrack_min_elevation);
+    logger->info("Autotrack minimum elevation: %.1f deg", autotrack_cfg.autotrack_min_elevation);
 
     setup_schedular_callbacks();
 
@@ -234,14 +237,16 @@ retry_vfo:
 
 void AutoTrackApp::setup_schedular_callbacks()
 {
-    auto_scheduler.eng_callback = [this](satdump::AutoTrackCfg, satdump::SatellitePass, satdump::TrackedObject obj)
+    auto_scheduler.eng_callback = [this](satdump::AutoTrackCfg autotrack_cfg, satdump::SatellitePass, satdump::TrackedObject obj)
     {
         // logger->critical(obj.norad);
+        object_tracker.setMinElevation(std::max(autotrack_cfg.autotrack_min_elevation, obj.min_elevation));
         object_tracker.setObject(object_tracker.TRACKING_SATELLITE, obj.norad);
     };
 
     auto_scheduler.aos_callback = [this](satdump::AutoTrackCfg autotrack_cfg, satdump::SatellitePass, satdump::TrackedObject obj)
     {
+        object_tracker.setMinElevation(std::max(autotrack_cfg.autotrack_min_elevation, obj.min_elevation));
         object_tracker.setObject(object_tracker.TRACKING_SATELLITE, obj.norad);
 
         if (autotrack_cfg.multi_mode || obj.downlinks.size() > 1)
