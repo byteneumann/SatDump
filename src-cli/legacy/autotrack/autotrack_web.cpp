@@ -317,6 +317,7 @@ tr.pass-row.act{background:rgba(245,158,11,.12)}
       <span class="lg-i"><span class="lg-sw" style="background:var(--track)"></span>Pass arc</span>
       <span class="lg-i"><span class="lg-sw" style="background:var(--bad)"></span>Satellite</span>
       <span class="lg-i"><span class="lg-sw" style="background:var(--accent)"></span>Rotator</span>
+      <span class="lg-i" id="polar-minel-lg" style="display:none"><span class="lg-sw" style="background:var(--warn)"></span><span id="polar-minel-txt">Min El</span></span>
     </div>
   </section>
   <section class="card c7" id="fft-card">
@@ -539,12 +540,28 @@ function renderPolar(){
   };
   const ot=state.object_tracker||{}, pp=state.polar_plot||{};
   const pts=pp.points||[];
+  const minEl=Number(state.schedule?.min_elevation||0);
   let h=`<circle cx="${cx}" cy="${cy}" r="${R}" fill="#090c11" stroke="#2b3446" stroke-width="1.5"/>`;
   [30,60].forEach(el=>{
     const rr=R*(90-el)/90;
     h+=`<circle cx="${cx}" cy="${cy}" r="${rr.toFixed(1)}" fill="none" stroke="#22303c" stroke-dasharray="3 3"/>`;
     h+=`<text x="${cx+4}" y="${(cy-rr+11).toFixed(1)}" fill="#6d7c94" font-size="10">${el}°</text>`;
   });
+  if(minEl>0&&minEl<90){
+    const rMin=R*(90-minEl)/90;
+    const minLbl=minEl%1?minEl.toFixed(1):minEl.toFixed(0);
+    h+=`<path d="M${cx-R},${cy} A${R},${R} 0 1,0 ${cx+R},${cy} A${R},${R} 0 1,0 ${cx-R},${cy} Z `
+      +`M${cx-rMin.toFixed(1)},${cy} A${rMin.toFixed(1)},${rMin.toFixed(1)} 0 1,1 ${cx+rMin.toFixed(1)},${cy} A${rMin.toFixed(1)},${rMin.toFixed(1)} 0 1,1 ${cx-rMin.toFixed(1)},${cy} Z" `
+      +`fill="rgba(245,158,11,0.09)" fill-rule="evenodd"/>`;
+    h+=`<circle cx="${cx}" cy="${cy}" r="${rMin.toFixed(1)}" fill="none" stroke="#f59e0b" stroke-width="1.5" stroke-dasharray="5 3"/>`;
+    const [lx,ly]=azelXY(225,minEl);
+    h+=`<text x="${(lx-4).toFixed(1)}" y="${(ly+11).toFixed(1)}" fill="#f59e0b" font-size="10" font-weight="600" text-anchor="end">min ${minLbl}°</text>`;
+  }
+  const melLg=$('polar-minel-lg'), melTxt=$('polar-minel-txt');
+  if(melLg&&melTxt){
+    if(minEl>0&&minEl<90){melLg.style.display='';melTxt.textContent=`Min El ${minEl%1?minEl.toFixed(1):minEl.toFixed(0)}°`;}
+    else{melLg.style.display='none';}
+  }
   for(let a=0;a<360;a+=30){
     const [x,y]=azelXY(a,0);
     h+=`<line x1="${cx}" y1="${cy}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="#1b2432" stroke-width="1"/>`;
@@ -598,7 +615,9 @@ $('polar-svg').onmousemove=function(ev){
     if(d<bestD){bestD=d;best=p;}
   }
   const cross=$('polar-cross'),snap=$('polar-snap');
-  let txt=`Cursor: Az ${az.toFixed(1)}° · El ${el.toFixed(1)}°`;
+  const minEl=Number(state.schedule?.min_elevation||0);
+  const belowTxt=(minEl>0&&el<minEl)?` (below min ${minEl%1?minEl.toFixed(1):minEl.toFixed(0)}°)`:'';
+  let txt=`Cursor: Az ${az.toFixed(1)}° · El ${el.toFixed(1)}°${belowTxt}`;
   if(best&&bestD<18){
     const pr=R*(90-Math.max(0,best.el))/90, rad=best.az*Math.PI/180;
     if(cross&&snap){snap.setAttribute('cx',(160+Math.sin(rad)*pr).toFixed(1));snap.setAttribute('cy',(160-Math.cos(rad)*pr).toFixed(1));cross.style.display='';}
