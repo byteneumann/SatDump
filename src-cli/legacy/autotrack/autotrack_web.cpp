@@ -246,6 +246,7 @@ header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-betw
 .fft-wrap canvas{width:100%;height:100%;display:block;border-radius:6px;background:#090c11;border:1px solid var(--line);cursor:crosshair}
 .tl-wrap{position:relative;width:100%;overflow-x:auto}
 .tl-wrap svg{width:100%;min-width:560px;display:block}
+.tl-pass{cursor:pointer}
 .tip{position:fixed;z-index:50;pointer-events:none;background:rgba(13,16,22,.96);border:1px solid var(--accent);border-radius:6px;padding:6px 8px;font-size:.78rem;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--text);white-space:pre;box-shadow:0 6px 20px rgba(0,0,0,.55);display:none}
 .legend{display:flex;flex-wrap:wrap;gap:10px;font-size:.75rem;color:var(--dim)}
 .lg-i{display:inline-flex;align-items:center;gap:5px}
@@ -256,9 +257,12 @@ th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;white-
 th{color:var(--dim);font-size:.72rem;text-transform:uppercase;letter-spacing:.06em}
 td.num,th.num{text-align:right;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 tr.pass-row{cursor:pointer}
+tr.pass-row.past{color:var(--dim);opacity:.66}
+tr.pass-row.past:hover{opacity:.92;background:var(--panel2)}
 tr.pass-row:hover{background:var(--panel2)}
-tr.pass-row.hl{background:rgba(76,201,240,.14)}
+tr.pass-row.hov{opacity:1;background:rgba(76,201,240,.08)}
 tr.pass-row.act{background:rgba(245,158,11,.12)}
+tr.pass-row.hl{opacity:1;background:rgba(76,201,240,.18);box-shadow:inset 3px 0 0 var(--accent)}
 .sub-muted{color:var(--dim);font-size:.78rem}
 </style></head><body><div class="wrap">
 <header>
@@ -311,7 +315,7 @@ tr.pass-row.act{background:rgba(245,158,11,.12)}
   </section>
 
   <section class="card c5">
-    <div class="ch"><h2>Sky Track (Az / El)</h2><span class="sub-muted">Hover for Az/El &amp; pass point</span></div>
+    <div class="ch"><h2>Sky Track (Az / El)</h2><div style="display:flex;gap:6px;align-items:center"><span id="polar-preview-pill" class="pill live" style="display:none"></span><button type="button" class="btn" id="polar-preview-clear" style="display:none;border:1px solid var(--line);border-radius:6px">Live</button><span id="polar-hint" class="sub-muted">Hover for Az/El &amp; pass point</span></div></div>
     <div class="polar-wrap"><svg id="polar-svg" viewBox="0 0 320 320"></svg></div>
     <div class="legend">
       <span class="lg-i"><span class="lg-sw" style="background:var(--track)"></span>Pass arc</span>
@@ -349,7 +353,7 @@ tr.pass-row.act{background:rgba(245,158,11,.12)}
     <div class="tl-wrap"><svg id="tl-svg"></svg></div>
   </section>
   <section class="card c12">
-    <div class="ch"><h2>Upcoming Passes</h2><span id="pass-count" class="sub-muted">--</span></div>
+    <div class="ch"><h2>Passes</h2><span id="pass-count" class="sub-muted">--</span></div>
     <div class="tbl-wrap">
       <table>
         <thead><tr><th>Satellite</th><th>Status</th><th>Countdown</th><th>AOS</th><th>LOS</th><th class="num">Duration</th><th class="num">Max El</th><th class="num">Freq</th></tr></thead>
@@ -368,8 +372,35 @@ const C_KM_S=299792.458;
 const $=id=>document.getElementById(id);
 const tip=$('tip');
 let state=null,fftData=null,peakBins=null,showPeak=false;
-let spanHz=0,tlWinSec=43200,hoverSatKey='',tzMode='utc',tzInitialized=false,srvOffsetMs=0;
+let spanHz=0,tlWinSec=43200,selectedPassKey='',hoverPassKey='',tzMode='utc',tzInitialized=false,srvOffsetMs=0;
 let lastFftMeta={centerHz:0,bwHz:0,targetHz:0};
+const passKey=p=>`${p.norad}_${Math.round(p.aos_time)}`;
+const allSchedulePasses=()=>[...(state?.schedule?.past_passes||[]),...(state?.schedule?.passes||[])];
+const getSelectedPass=()=>selectedPassKey?(allSchedulePasses().find(p=>passKey(p)===selectedPassKey)||null):null;
+function syncHoverClasses(){
+  document.querySelectorAll('#pass-tbody tr.pass-row').forEach(tr=>{
+    tr.classList.toggle('hov', Boolean(hoverPassKey)&&tr.dataset.k===hoverPassKey);
+  });
+  document.querySelectorAll('#tl-svg .tl-pass').forEach(el=>{
+    const isHov=Boolean(hoverPassKey)&&el.dataset.k===hoverPassKey;
+    const isSel=Boolean(selectedPassKey)&&el.dataset.k===selectedPassKey;
+    if(isSel){el.setAttribute('stroke','#4cc9f0');el.setAttribute('stroke-width','2.5');}
+    else if(isHov){el.setAttribute('stroke','#93c5fd');el.setAttribute('stroke-width','2');}
+    else{
+      const defSel=el.dataset.sel==='1';
+      el.setAttribute('stroke',defSel?'#fff':'none');
+      el.setAttribute('stroke-width',defSel?'1.5':'0');
+    }
+  });
+}
+function selectPass(key,scrollList){
+  selectedPassKey=(selectedPassKey===key?'':key);
+  renderPolar();renderTimeline();renderPassTable();
+  if(scrollList&&selectedPassKey){
+    const tr=document.querySelector(`#pass-tbody tr.pass-row[data-k="${selectedPassKey}"]`);
+    if(tr)tr.scrollIntoView({block:'nearest',behavior:'smooth'});
+  }
+}
 
 const fmtNum=(v,d=2)=>Number.isFinite(v)?v.toFixed(d):'--';
 const fmtMhz=hz=>(Number(hz)/1e6).toFixed(4);
@@ -532,6 +563,13 @@ function renderStatus(){
 }
 )SD_HTML_SCRIPT")
                 + std::string(R"SD_HTML_SCRIPT2(
+function getPolarDisplay(){
+  const sel=getSelectedPass();
+  if(sel&&Array.isArray(sel.points)&&sel.points.length>1){
+    return {pts:sel.points, isPreview:true, pass:sel};
+  }
+  return {pts:(state?.polar_plot?.points)||[], isPreview:false, pass:null};
+}
 function renderPolar(){
   const svg=$('polar-svg');if(!svg||!state)return;
   const cx=160,cy=160,R=132;
@@ -540,8 +578,18 @@ function renderPolar(){
     const rad=az*Math.PI/180;
     return [cx+Math.sin(rad)*r, cy-Math.cos(rad)*r];
   };
-  const ot=state.object_tracker||{}, pp=state.polar_plot||{};
-  const pts=pp.points||[];
+  const ot=state.object_tracker||{};
+  const disp=getPolarDisplay(), pts=disp.pts;
+  const pill=$('polar-preview-pill'), clr=$('polar-preview-clear'), ph=$('polar-hint');
+  if(pill&&clr&&ph){
+    if(disp.isPreview&&disp.pass){
+      const p=disp.pass;
+      pill.textContent=`Preview: ${p.name} (${p.past?'Past':fmtTsPlain(p.aos_time)})`;
+      pill.style.display='';clr.style.display='';ph.style.display='none';
+    }else{
+      pill.style.display='none';clr.style.display='none';ph.style.display='';
+    }
+  }
   const minEl=Number(state.schedule?.min_elevation||0);
   let h=`<circle cx="${cx}" cy="${cy}" r="${R}" fill="#090c11" stroke="#2b3446" stroke-width="1.5"/>`;
   [30,60].forEach(el=>{
@@ -552,9 +600,8 @@ function renderPolar(){
   if(minEl>0&&minEl<90){
     const rMin=R*(90-minEl)/90;
     const minLbl=minEl%1?minEl.toFixed(1):minEl.toFixed(0);
-    h+=`<path d="M${cx-R},${cy} A${R},${R} 0 1,0 ${cx+R},${cy} A${R},${R} 0 1,0 ${cx-R},${cy} Z `
-      +`M${cx-rMin.toFixed(1)},${cy} A${rMin.toFixed(1)},${rMin.toFixed(1)} 0 1,1 ${cx+rMin.toFixed(1)},${cy} A${rMin.toFixed(1)},${rMin.toFixed(1)} 0 1,1 ${cx-rMin.toFixed(1)},${cy} Z" `
-      +`fill="rgba(245,158,11,0.09)" fill-rule="evenodd"/>`;
+    const rMid=(R+rMin)/2, ringW=R-rMin;
+    h+=`<circle cx="${cx}" cy="${cy}" r="${rMid.toFixed(2)}" fill="none" stroke="rgba(245,158,11,0.10)" stroke-width="${ringW.toFixed(2)}"/>`;
     h+=`<circle cx="${cx}" cy="${cy}" r="${rMin.toFixed(1)}" fill="none" stroke="#f59e0b" stroke-width="1.5" stroke-dasharray="5 3"/>`;
     const [lx,ly]=azelXY(225,minEl);
     h+=`<text x="${(lx-4).toFixed(1)}" y="${(ly+11).toFixed(1)}" fill="#f59e0b" font-size="10" font-weight="600" text-anchor="end">min ${minLbl}°</text>`;
@@ -572,8 +619,9 @@ function renderPolar(){
     h+=`<text x="${x}" y="${y}" fill="#9eb0ca" font-size="11" font-weight="700" text-anchor="${anc}">${l}</text>`;
   });
   if(pts.length>1){
+    const arcCol=disp.isPreview?'#4cc9f0':'#fb923c';
     const d=pts.map((p,i)=>{const [x,y]=azelXY(p.az,p.el);return (i?'L':'M')+x.toFixed(1)+','+y.toFixed(1);}).join(' ');
-    h+=`<path d="${d}" fill="none" stroke="#fb923c" stroke-width="2.5" stroke-linecap="round"/>`;
+    h+=`<path d="${d}" fill="none" stroke="${arcCol}" stroke-width="2.5" stroke-linecap="round"/>`;
     const pA=pts[0], pL=pts[pts.length-1];
     let pMax=pA; pts.forEach(p=>{if(p.el>pMax.el)pMax=p;});
     const [ax,ay]=azelXY(pA.az,pA.el),[lx,ly]=azelXY(pL.az,pL.el),[mx,my]=azelXY(pMax.az,pMax.el);
@@ -582,11 +630,11 @@ function renderPolar(){
     h+=`<circle cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="3.5" fill="#fbbf24"/>`;
   }
   const sp=ot.sat_current_pos||{};
-  if(sp.el>0){
+  if(!disp.isPreview&&sp.el>0){
     const [sx,sy]=azelXY(sp.az,sp.el);
     h+=`<circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="6" fill="#ef4444" stroke="#fff" stroke-width="1.5"/>`;
   }
-  if(ot.rotator_connected){
+  if(!disp.isPreview&&ot.rotator_connected){
     const ra=ot.rot_current_pos||{}, rq=ot.rot_current_req_pos||{};
     const [rx,ry]=azelXY(ra.az,Math.max(0,ra.el));
     h+=`<circle cx="${rx.toFixed(1)}" cy="${ry.toFixed(1)}" r="7" fill="none" stroke="#4cc9f0" stroke-width="2"/>`;
@@ -608,9 +656,9 @@ $('polar-svg').onmousemove=function(ev){
   const clamped=Math.min(R,dist);
   const el=90*(1-clamped/R);
   let az=(Math.atan2(x,-y)*180/Math.PI+360)%360;
-  const pts=(state.polar_plot?.points)||[];
+  const disp=getPolarDisplay(), pts=disp.pts;
   let best=null, bestD=999;
-  const f0=targetFreqHz();
+  const f0=(disp.isPreview&&disp.pass?.frequencies?.length)?disp.pass.frequencies[0]:targetFreqHz();
   for(const p of pts){
     const pr=R*(90-Math.max(0,p.el))/90, rad=p.az*Math.PI/180;
     const d=Math.hypot(Math.sin(rad)*pr-x,-Math.cos(rad)*pr-y);
@@ -788,43 +836,49 @@ function renderTimeline(){
       const x1=Math.max(padL,padL+((p.aos_time-nowSec)/tlWinSec)*pw);
       const x2=Math.min(W-padR,padL+((p.los_time-nowSec)/tlWinSec)*pw);
       if(x2<=padL||x1>=W-padR)return;
-      const bw=Math.max(4,x2-x1), key=`${p.norad}_${Math.round(p.aos_time)}`;
-      const isHl=(hoverSatKey===key);
-      h+=`<rect class="tl-pass" data-k="${key}" x="${x1.toFixed(1)}" y="${y+4}" width="${bw.toFixed(1)}" height="${rowH-8}" rx="3" fill="${col}" fill-opacity="${p.selected||p.active?'.85':'.4'}" stroke="${isHl?'#4cc9f0':(p.selected||p.active?'#fff':'none')}" stroke-width="${isHl?2.5:(p.selected||p.active?1.5:0)}"/>`;
+      const bw=Math.max(4,x2-x1), key=passKey(p);
+      const isSel=(selectedPassKey===key), isHov=(hoverPassKey===key), defSel=(p.selected||p.active);
+      const strk=isSel?'#4cc9f0':(isHov?'#93c5fd':(defSel?'#fff':'none'));
+      const sw=isSel?2.5:(isHov?2:(defSel?1.5:0));
+      h+=`<rect class="tl-pass" data-k="${key}" data-sel="${defSel?1:0}" x="${x1.toFixed(1)}" y="${y+4}" width="${bw.toFixed(1)}" height="${rowH-8}" rx="3" fill="${col}" fill-opacity="${defSel||isSel?'.85':'.4'}" stroke="${strk}" stroke-width="${sw}"/>`;
     });
   });
   svg.innerHTML=h;
   svg.querySelectorAll('.tl-pass').forEach(el=>{
-    const p=passes.find(x=>`${x.norad}_${Math.round(x.aos_time)}`===el.dataset.k);
+    const p=passes.find(x=>passKey(x)===el.dataset.k);
     if(!p)return;
+    el.onclick=()=>selectPass(el.dataset.k,true);
+    el.onmouseenter=()=>{hoverPassKey=el.dataset.k;syncHoverClasses();};
     el.onmousemove=ev=>{
       const fStr=p.frequencies?.length?p.frequencies.map(f=>fmtMhz(f)+' MHz').join(', '):'';
-      showTip(ev.clientX,ev.clientY,`${p.name} (#${p.norad})\nAOS: ${fmtTsPlain(p.aos_time)}\nLOS: ${fmtTsPlain(p.los_time)}\nDur: ${fmtDur(p.duration)} · Max El: ${p.max_elevation.toFixed(1)}°${fStr?'\nFreq: '+fStr:''}`);
+      showTip(ev.clientX,ev.clientY,`${p.name} (#${p.norad})\nAOS: ${fmtTsPlain(p.aos_time)}\nLOS: ${fmtTsPlain(p.los_time)}\nDur: ${fmtDur(p.duration)} · Max El: ${p.max_elevation.toFixed(1)}°${fStr?'\nFreq: '+fStr:''}\nClick to preview & highlight`);
     };
-    el.onmouseleave=hideTip;
+    el.onmouseleave=()=>{hideTip();hoverPassKey='';syncHoverClasses();};
   });
 }
 
 function renderPassTable(){
   const tb=$('pass-tbody'), pc=$('pass-count');
   if(!tb||!state)return;
-  const sch=state.schedule||{}, passes=sch.passes||[];
+  const sch=state.schedule||{}, passes=sch.passes||[], pastPasses=sch.past_passes||[];
   const nowSec=state.server_time||(Date.now()/1000);
   const mel=Number(sch.min_elevation||0), melStr=mel%1?mel.toFixed(1):mel.toFixed(0);
-  if(pc)pc.textContent=`${passes.length} pass(es) in next 24h · Min El ${melStr}°`;
+  if(pc)pc.textContent=`${passes.length} upcoming`+(pastPasses.length?` · ${pastPasses.length} past`:'')+` · Min El ${melStr}°`;
   let html='';
-  passes.forEach((p,idx)=>{
-    const key=`${p.norad}_${Math.round(p.aos_time)}`;
+  const addRow=(p,idx,isPast)=>{
+    const key=passKey(p);
     const col=satColor(p.norad);
     let badge='<span class="pill">Queued</span>';
-    if(p.active)badge='<span class="pill aos">ACTIVE</span>';
+    if(isPast)badge='<span class="pill">PAST</span>';
+    else if(p.active)badge='<span class="pill aos">ACTIVE</span>';
     else if(p.selected&&idx===0)badge='<span class="pill live">NEXT</span>';
     else if(p.selected)badge='<span class="pill live">Selected</span>';
     else if(sch.engaged)badge='<span class="pill">Overlap</span>';
-    const cd=p.active?('LOS '+fmtDur(Math.max(0,p.los_time-nowSec))):fmtDur(Math.max(0,p.aos_time-nowSec));
+    const cd=isPast?(fmtDur(Math.max(0,nowSec-p.los_time))+' ago'):(p.active?('LOS '+fmtDur(Math.max(0,p.los_time-nowSec))):fmtDur(Math.max(0,p.aos_time-nowSec)));
     const freq=p.frequencies?.length?p.frequencies.map(fmtMhz).join(', ')+' MHz':'--';
-    html+=`<tr class="pass-row${p.active?' act':''}${hoverSatKey===key?' hl':''}" data-k="${key}">`
-      +`<td><span class="lg-sw" style="background:${col};margin-right:6px"></span>${p.name} <span class="sub-muted">#${p.norad}</span></td>`
+    const cls=`pass-row${isPast?' past':''}${!isPast&&p.active?' act':''}${selectedPassKey===key?' hl':''}${hoverPassKey===key?' hov':''}`;
+    html+=`<tr class="${cls}" data-k="${key}">`
+      +`<td><span class="lg-sw" style="background:${isPast?'#6d7c94':col};margin-right:6px"></span>${p.name} <span class="sub-muted">#${p.norad}</span></td>`
       +`<td>${badge}</td>`
       +`<td class="num">${cd}</td>`
       +`<td>${fmtTs(p.aos_time)}</td>`
@@ -832,13 +886,19 @@ function renderPassTable(){
       +`<td class="num">${fmtDur(p.duration)}</td>`
       +`<td class="num">${p.max_elevation.toFixed(1)}°</td>`
       +`<td class="num">${freq}</td></tr>`;
-  });
-  if(!html)html='<tr><td colspan="8" class="sub-muted" style="text-align:center;padding:14px">No upcoming passes above min elevation</td></tr>';
+  };
+  pastPasses.forEach((p,idx)=>addRow(p,idx,true));
+  passes.forEach((p,idx)=>addRow(p,idx,false));
+  if(!html)html='<tr><td colspan="8" class="sub-muted" style="text-align:center;padding:14px">No upcoming or recent passes above min elevation</td></tr>';
   tb.innerHTML=html;
   tb.querySelectorAll('.pass-row').forEach(tr=>{
-    tr.onclick=()=>{hoverSatKey=(hoverSatKey===tr.dataset.k?'':tr.dataset.k);renderTimeline();renderPassTable();};
+    tr.onclick=()=>selectPass(tr.dataset.k,false);
+    tr.onmouseenter=()=>{hoverPassKey=tr.dataset.k;syncHoverClasses();};
+    tr.onmouseleave=()=>{if(hoverPassKey===tr.dataset.k){hoverPassKey='';syncHoverClasses();}};
   });
 }
+
+if($('polar-preview-clear'))$('polar-preview-clear').onclick=()=>{selectedPassKey='';renderPolar();renderTimeline();renderPassTable();};
 
 $('tz-utc').onclick=()=>{tzMode='utc';$('tz-utc').classList.add('on');$('tz-loc').classList.remove('on');updateClock();renderStatus();};
 $('tz-loc').onclick=()=>{tzMode='local';$('tz-loc').classList.add('on');$('tz-utc').classList.remove('on');updateClock();renderStatus();};

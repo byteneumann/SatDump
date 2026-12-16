@@ -50,6 +50,12 @@ namespace generic_analog
         {
             udp_audio_host = "127.0.0.1";
         }
+        if (d_parameters.contains("audio_gain"))
+        {
+            audio_gain = d_parameters["audio_gain"].get<float>();
+            if (audio_gain < 0.0f)
+                audio_gain = 0.0f;
+        }
 
         // modulation_type
         if (d_parameters.contains("modulation_type"))
@@ -146,7 +152,8 @@ namespace generic_analog
             {
                 udp_sock = socket(AF_INET, SOCK_DGRAM, 0);
                 if (udp_sock >= 0)
-                    logger->info("Streaming live PCM audio over UDP to " + udp_audio_host + ":" + std::to_string(udp_audio_port));
+                    logger->info("Streaming live PCM audio over UDP to " + udp_audio_host + ":" + std::to_string(udp_audio_port) +
+                                 (audio_gain != 1.0f ? (" (audio_gain=" + std::to_string(audio_gain) + ")") : ""));
                 else
                     logger->warn("Failed to open UDP socket for audio streaming");
             }
@@ -210,10 +217,12 @@ namespace generic_analog
 
             for (int i = 0; i < nout; i++)
             {
-                if (work_buffer_float[i] > 1.0f)
-                    work_buffer_float[i] = 1.0f;
-                if (work_buffer_float[i] < -1.0f)
-                    work_buffer_float[i] = -1.0f;
+                float s = work_buffer_float[i] * audio_gain;
+                if (s > 1.0f)
+                    s = 1.0f;
+                if (s < -1.0f)
+                    s = -1.0f;
+                work_buffer_float[i] = s;
             }
 
             volk_32f_s32f_convert_16i(output_wav_buffer, (float *)work_buffer_float, 32767, nout);

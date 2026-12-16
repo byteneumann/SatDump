@@ -187,6 +187,7 @@ namespace satdump
         std::mutex upcoming_satellite_passes_mtx;
         std::vector<SatellitePass> upcoming_satellite_passes_all;
         std::vector<SatellitePass> upcoming_satellite_passes_sel;
+        std::vector<SatellitePass> recent_past_passes;
 
         bool autotrack_engaged = false;
 

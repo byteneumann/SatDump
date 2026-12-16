@@ -47,6 +47,8 @@ namespace satdump
                 // Calculate the AOS before that LOS
                 double next_aos_time_, next_los_time_;
                 next_aos_time_ = next_los_time_ = predict_from_julian(next_los.time);
+                if (next_los_time_ <= current_time - 1.0)
+                    break;
                 do
                 {
                     next_aos = predict_next_aos(observer_station, satellite_object_, predict_to_julian_double(next_aos_time_));
@@ -57,19 +59,42 @@ namespace satdump
                 next_aos_time_ = predict_from_julian(next_aos.time);
 
                 float max_el = 0;
+                std::vector<PassTrackPoint> track;
                 predict_position satellite_orbit2;
                 predict_observation observation_pos2;
                 double time_step = abs(next_los_time_ - next_aos_time_) / 50.0;
-                for (double ctime = next_aos_time_; ctime <= next_los_time_; ctime += time_step)
+                if (time_step > 0.1)
                 {
-                    predict_orbit(satellite_object_, &satellite_orbit2, predict_to_julian_double(ctime));
-                    predict_observe_orbit(observer_station, &satellite_orbit2, &observation_pos2);
-                    if (observation_pos2.elevation * RAD_TO_DEG > max_el)
-                        max_el = observation_pos2.elevation * RAD_TO_DEG;
+                    int step_idx = 0;
+                    double last_pt_t = -1e18;
+                    for (double ctime = next_aos_time_; ctime <= next_los_time_; ctime += time_step, step_idx++)
+                    {
+                        predict_orbit(satellite_object_, &satellite_orbit2, predict_to_julian_double(ctime));
+                        predict_observe_orbit(observer_station, &satellite_orbit2, &observation_pos2);
+                        float az_deg = float(observation_pos2.azimuth * RAD_TO_DEG);
+                        float el_deg = float(observation_pos2.elevation * RAD_TO_DEG);
+                        float rr = float(observation_pos2.range_rate);
+                        if (el_deg > max_el)
+                            max_el = el_deg;
+                        if (step_idx % 2 == 0)
+                        {
+                            track.push_back({ctime, az_deg, el_deg, rr});
+                            last_pt_t = ctime;
+                        }
+                    }
+                    if (abs(next_los_time_ - last_pt_t) > 1.0)
+                    {
+                        predict_orbit(satellite_object_, &satellite_orbit2, predict_to_julian_double(next_los_time_));
+                        predict_observe_orbit(observer_station, &satellite_orbit2, &observation_pos2);
+                        track.push_back({next_los_time_,
+                                         float(observation_pos2.azimuth * RAD_TO_DEG),
+                                         float(observation_pos2.elevation * RAD_TO_DEG),
+                                         float(observation_pos2.range_rate)});
+                    }
                 }
 
                 // if (max_el >= autotrack_min_elevation)
-                passes.push_back({norad, next_aos_time_, next_los_time_, max_el});
+                passes.push_back({norad, next_aos_time_, next_los_time_, max_el, std::move(track)});
                 // logger->info("Pass of %s at AOS %s LOS %s elevation %.2f", tle.name.c_str(),
                 //              timestamp_to_string(next_aos_time_).c_str(),
                 //              timestamp_to_string(next_los_time_).c_str(),

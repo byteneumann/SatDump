@@ -5,12 +5,21 @@
 
 namespace satdump
 {
+    struct PassTrackPoint
+    {
+        double time = 0;
+        float az = 0;
+        float el = 0;
+        float range_rate = 0;
+    };
+
     struct SatellitePass
     {
         int norad;
         double aos_time;
         double los_time;
         float max_elevation;
+        std::vector<PassTrackPoint> track = {};
     };
 
     std::vector<SatellitePass> getPassesForSatellite(int norad, double initial_time, double timespan, double qth_lon, double qth_lat, double qth_alt, std::vector<SatellitePass> premade_passes = {});

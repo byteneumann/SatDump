@@ -4,6 +4,7 @@
 #include "init.h"
 #include "logger.h"
 #include "utils/time.h"
+#include <cmath>
 
 namespace satdump
 {
@@ -195,6 +196,20 @@ namespace satdump
         else
             upcoming_satellite_passes_sel = selectPassesForAutotrack(upcoming_satellite_passes_all);
 
+        std::vector<SatellitePass> past_all;
+        for (TrackedObject &obj : enabled_satellites)
+        {
+            auto past = getPassesForSatellite(obj.norad, curr_time - 24 * 3600, 24 * 3600, qth_lon, qth_lat, qth_alt);
+            for (auto &pass : past)
+                if (pass.los_time < curr_time - 1.0 && pass.max_elevation >= obj.min_elevation)
+                    past_all.push_back(std::move(pass));
+        }
+        past_all = filterPassesByElevation(past_all, autotrack_cfg.autotrack_min_elevation, 90);
+        std::sort(past_all.begin(), past_all.end(), [](const SatellitePass &el1, const SatellitePass &el2) { return el1.los_time < el2.los_time; });
+        if (past_all.size() > 3)
+            past_all.erase(past_all.begin(), past_all.end() - 3);
+        recent_past_passes = std::move(past_all);
+
         // for (auto ppp : upcoming_satellite_passes_sel)
         // logger->debug("Pass of %s at AOS %s LOS %s elevation %.2f",
         //               general_tle_registry->get_from_norad(ppp.norad).value().name.c_str(),
@@ -317,11 +332,8 @@ namespace satdump
             return false;
         };
 
-        nlohmann::json passes_arr = nlohmann::json::array();
-        int limit = std::min((int)upcoming_satellite_passes_all.size(), 60);
-        for (int i = 0; i < limit; i++)
+        auto serialize_pass = [&](const SatellitePass &p, bool is_past) -> nlohmann::json
         {
-            const auto &p = upcoming_satellite_passes_all[i];
             nlohmann::json freqs = nlohmann::json::array();
             for (const auto &obj : enabled_satellites)
             {
@@ -331,9 +343,19 @@ namespace satdump
                         freqs.push_back(dl.frequency);
                 }
             }
-            bool sel = autotrack_engaged ? is_selected_pass(p) : false;
-            bool active = (curr_time >= p.aos_time && curr_time <= p.los_time);
-            passes_arr.push_back({
+            nlohmann::json pts = nlohmann::json::array();
+            for (const auto &pt : p.track)
+            {
+                pts.push_back({
+                    {"t", std::round(pt.time)},
+                    {"az", std::round(pt.az * 10.0) / 10.0},
+                    {"el", std::round(pt.el * 10.0) / 10.0},
+                    {"rr", std::round(pt.range_rate * 100.0) / 100.0},
+                });
+            }
+            bool sel = (!is_past && autotrack_engaged) ? is_selected_pass(p) : false;
+            bool active = (!is_past && curr_time >= p.aos_time && curr_time <= p.los_time);
+            return {
                 {"norad", p.norad},
                 {"name", name_for_norad(p.norad)},
                 {"aos_time", p.aos_time},
@@ -342,10 +364,22 @@ namespace satdump
                 {"max_elevation", p.max_elevation},
                 {"selected", sel},
                 {"active", active},
+                {"past", is_past},
                 {"frequencies", freqs},
-            });
-        }
+                {"points", pts},
+            };
+        };
+
+        nlohmann::json passes_arr = nlohmann::json::array();
+        int limit = std::min((int)upcoming_satellite_passes_all.size(), 60);
+        for (int i = 0; i < limit; i++)
+            passes_arr.push_back(serialize_pass(upcoming_satellite_passes_all[i], false));
         v["passes"] = passes_arr;
+
+        nlohmann::json past_arr = nlohmann::json::array();
+        for (const auto &p : recent_past_passes)
+            past_arr.push_back(serialize_pass(p, true));
+        v["past_passes"] = past_arr;
 
         upcoming_satellite_passes_mtx.unlock();
         return v;

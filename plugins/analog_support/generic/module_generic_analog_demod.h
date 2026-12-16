@@ -26,6 +26,7 @@ namespace generic_analog
         uint64_t audio_samplerate = 48e3;
         std::string udp_audio_host = "";
         int udp_audio_port = 0;
+        float audio_gain = 1.0f;
 
         std::mutex proc_mtx;
 
