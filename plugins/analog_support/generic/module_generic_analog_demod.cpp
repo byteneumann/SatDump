@@ -4,6 +4,7 @@
 #include "core/config.h"
 #include "imgui/imgui.h"
 #include "logger.h"
+#include <cmath>
 #include <volk/volk.h>
 #ifndef _WIN32
 #include <arpa/inet.h>
@@ -56,6 +57,14 @@ namespace generic_analog
             if (audio_gain < 0.0f)
                 audio_gain = 0.0f;
         }
+        if (d_parameters.contains("cw_bfo_hz"))
+        {
+            cw_bfo_hz = d_parameters["cw_bfo_hz"].get<float>();
+            if (cw_bfo_hz < 100.0f)
+                cw_bfo_hz = 100.0f;
+            if (cw_bfo_hz > 12000.0f)
+                cw_bfo_hz = 12000.0f;
+        }
 
         // modulation_type
         if (d_parameters.contains("modulation_type"))
@@ -68,6 +77,18 @@ namespace generic_analog
             else if (mod == "AM")
             {
                 modulation_type = ModulationType::AM;
+            }
+            else if (mod == "USB")
+            {
+                modulation_type = ModulationType::USB;
+            }
+            else if (mod == "LSB")
+            {
+                modulation_type = ModulationType::LSB;
+            }
+            else if (mod == "CW")
+            {
+                modulation_type = ModulationType::CW;
             }
         }
     }
@@ -175,9 +196,14 @@ namespace generic_analog
 
         /////////////
         dsp::RationalResamplerBlock<complex_t> input_resamp(nullptr, d_symbolrate, final_samplerate);
+        dsp::RationalResamplerBlock<complex_t> audio_resamp_c(nullptr, audio_samplerate, d_symbolrate);
         dsp::QuadratureDemodBlock quad_demod(nullptr, dsp::hz_to_rad(d_symbolrate / 2, d_symbolrate));
         complex_t *work_buffer_complex = dsp::create_volk_buffer<complex_t>(d_buffer_size);
         float *work_buffer_float = dsp::create_volk_buffer<float>(d_buffer_size);
+        complex_t *ssb_shift_buf = dsp::create_volk_buffer<complex_t>(d_buffer_size * 2);
+        complex_t *ssb_audio_buf = dsp::create_volk_buffer<complex_t>(d_buffer_size * 200);
+        double ssb_pre_phase = 0.0;
+        double ssb_post_phase = 0.0;
 
         int dat_size = 0;
         while (demod_should_run())
@@ -199,35 +225,89 @@ namespace generic_analog
                 {
                     d_symbolrate = upcoming_symbolrate;
                     input_resamp.set_ratio(d_symbolrate, final_samplerate);
+                    audio_resamp_c.set_ratio(audio_samplerate, d_symbolrate);
                     quad_demod.set_gain(dsp::hz_to_rad(d_symbolrate / 2, d_symbolrate));
                 }
 
                 settings_changed = false;
             }
 
-            int nout = input_resamp.process(agc->output_stream->readBuf, dat_size, work_buffer_complex);
-
-            if (modulation_type == ModulationType::NFM)
-                nout = quad_demod.process(work_buffer_complex, nout, work_buffer_float);
-            else if (modulation_type == ModulationType::AM)
-                volk_32fc_magnitude_32f((float *)work_buffer_float, (lv_32fc_t *)work_buffer_complex, nout);
-
-            // Into const
-            constellation.pushFloatAndGaussian(work_buffer_float, nout);
-
-            for (int i = 0; i < nout; i++)
+            int final_out = 0;
+            if (modulation_type == ModulationType::USB || modulation_type == ModulationType::LSB || modulation_type == ModulationType::CW)
             {
-                float s = work_buffer_float[i] * audio_gain;
-                if (s > 1.0f)
-                    s = 1.0f;
-                if (s < -1.0f)
-                    s = -1.0f;
-                work_buffer_float[i] = s;
+                double pre_shift_hz = 0.0;
+                if (modulation_type == ModulationType::USB)
+                    pre_shift_hz = -0.5 * (double)d_symbolrate;
+                else if (modulation_type == ModulationType::LSB)
+                    pre_shift_hz = 0.5 * (double)d_symbolrate;
+
+                complex_t *resamp_in = agc->output_stream->readBuf;
+                if (pre_shift_hz != 0.0)
+                {
+                    double dphi = (2.0 * M_PI * pre_shift_hz) / (double)final_samplerate;
+                    for (int i = 0; i < dat_size; i++)
+                    {
+                        float c = std::cos(ssb_pre_phase);
+                        float s = std::sin(ssb_pre_phase);
+                        complex_t x = resamp_in[i];
+                        ssb_shift_buf[i] = complex_t(x.real * c - x.imag * s, x.real * s + x.imag * c);
+                        ssb_pre_phase += dphi;
+                    }
+                    ssb_pre_phase = std::fmod(ssb_pre_phase, 2.0 * M_PI);
+                    resamp_in = ssb_shift_buf;
+                }
+
+                int nout = input_resamp.process(resamp_in, dat_size, work_buffer_complex);
+                final_out = audio_resamp_c.process(work_buffer_complex, nout, ssb_audio_buf);
+
+                double post_shift_hz = (double)cw_bfo_hz;
+                if (modulation_type == ModulationType::USB)
+                    post_shift_hz = 0.5 * (double)d_symbolrate;
+                else if (modulation_type == ModulationType::LSB)
+                    post_shift_hz = -0.5 * (double)d_symbolrate;
+
+                double dphi_post = (2.0 * M_PI * post_shift_hz) / (double)audio_samplerate;
+                for (int i = 0; i < final_out; i++)
+                {
+                    float c = std::cos(ssb_post_phase);
+                    float s = std::sin(ssb_post_phase);
+                    complex_t z = ssb_audio_buf[i];
+                    float re = (z.real * c - z.imag * s) * audio_gain;
+                    if (re > 1.0f)
+                        re = 1.0f;
+                    if (re < -1.0f)
+                        re = -1.0f;
+                    output_wav_buffer_resamp[i] = static_cast<int16_t>(std::lround(re * 32767.0f));
+                    ssb_post_phase += dphi_post;
+                }
+                ssb_post_phase = std::fmod(ssb_post_phase, 2.0 * M_PI);
             }
+            else
+            {
+                int nout = input_resamp.process(agc->output_stream->readBuf, dat_size, work_buffer_complex);
 
-            volk_32f_s32f_convert_16i(output_wav_buffer, (float *)work_buffer_float, 32767, nout);
+                if (modulation_type == ModulationType::NFM)
+                    nout = quad_demod.process(work_buffer_complex, nout, work_buffer_float);
+                else if (modulation_type == ModulationType::AM)
+                    volk_32fc_magnitude_32f((float *)work_buffer_float, (lv_32fc_t *)work_buffer_complex, nout);
 
-            int final_out = audio::AudioSink::resample_s16(output_wav_buffer, output_wav_buffer_resamp, d_symbolrate, audio_samplerate, nout, 1);
+                // Into const
+                constellation.pushFloatAndGaussian(work_buffer_float, nout);
+
+                for (int i = 0; i < nout; i++)
+                {
+                    float s = work_buffer_float[i] * audio_gain;
+                    if (s > 1.0f)
+                        s = 1.0f;
+                    if (s < -1.0f)
+                        s = -1.0f;
+                    work_buffer_float[i] = s;
+                }
+
+                volk_32f_s32f_convert_16i(output_wav_buffer, (float *)work_buffer_float, 32767, nout);
+
+                final_out = audio::AudioSink::resample_s16(output_wav_buffer, output_wav_buffer_resamp, d_symbolrate, audio_samplerate, nout, 1);
+            }
             if (enable_audio && play_audio)
                 audio_sink->push_samples(output_wav_buffer_resamp, final_out);
 #ifndef _WIN32
@@ -315,6 +395,8 @@ namespace generic_analog
 
         delete[] output_wav_buffer;
         delete[] output_wav_buffer_resamp;
+        volk_free(ssb_shift_buf);
+        volk_free(ssb_audio_buf);
 
         logger->info("Demodulation finished");
 
@@ -353,14 +435,14 @@ namespace generic_analog
             ImGui::RadioButton("NFM##analogoption", reinterpret_cast<int *>(&modulation_type), ModulationType::NFM);
             ImGui::SameLine();
             ImGui::RadioButton("AM##analogoption", reinterpret_cast<int *>(&modulation_type), ModulationType::AM);
+            ImGui::SameLine();
+            ImGui::RadioButton("USB##analogoption", reinterpret_cast<int *>(&modulation_type), ModulationType::USB);
+            ImGui::RadioButton("LSB##analogoption", reinterpret_cast<int *>(&modulation_type), ModulationType::LSB);
+            ImGui::SameLine();
+            ImGui::RadioButton("CW##analogoption", reinterpret_cast<int *>(&modulation_type), ModulationType::CW);
+            ImGui::SameLine();
             style::beginDisabled();
             ImGui::RadioButton("WFM##analogoption", false);
-            ImGui::SameLine();
-            ImGui::RadioButton("USB##analogoption", false);
-            ImGui::RadioButton("LSB##analogoption", false);
-            // ImGui::SameLine();
-            ImGui::SameLine();
-            ImGui::RadioButton("CW##analogoption", false);
             style::endDisabled();
 
             if (ImGui::Button("Set###analogset"))

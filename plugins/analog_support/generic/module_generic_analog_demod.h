@@ -10,7 +10,10 @@ namespace generic_analog
         enum ModulationType : int
         {
             AM,
-            NFM
+            NFM,
+            USB,
+            LSB,
+            CW
         };
 
     protected:
@@ -27,6 +30,7 @@ namespace generic_analog
         std::string udp_audio_host = "";
         int udp_audio_port = 0;
         float audio_gain = 1.0f;
+        float cw_bfo_hz = 1000.0f;
 
         std::mutex proc_mtx;
 
