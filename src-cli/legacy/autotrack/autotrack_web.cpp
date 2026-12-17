@@ -232,7 +232,7 @@ header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-betw
 .grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:12px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px;min-width:0}
 .c4{grid-column:span 4}.c5{grid-column:span 5}.c7{grid-column:span 7}.c8{grid-column:span 8}.c12{grid-column:span 12}
-@media(max-width:960px){.c4,.c5,.c7,.c8{grid-column:span 12}}
+@media(max-width:960px){.c4,.c5,.c7,.c8{grid-column:span 12}.m-target{order:1}.m-sky{order:2}.m-tl{order:3}.m-passes{order:4}.m-fft{order:5}.m-sdr{order:6}.m-rot{order:7}}
 .ch{display:flex;align-items:center;justify-content:space-between;gap:8px;border-bottom:1px solid var(--line);padding-bottom:6px;flex-wrap:wrap}
 .ch h2{margin:0;font-size:.82rem;text-transform:uppercase;letter-spacing:.08em;color:var(--dim)}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:.86rem}
@@ -282,7 +282,7 @@ tr.pass-row.hl{opacity:1;background:rgba(76,201,240,.18);box-shadow:inset 3px 0 
 </header>
 )SD_HTML_HEAD")
                 + std::string(R"SD_HTML_BODY(<div class="grid">
-  <section class="card c4">
+  <section class="card c4 m-target">
     <div class="ch"><h2>Target &amp; Next Pass</h2><span id="t-cd-pill" class="pill">--</span></div>
     <div id="t-cd" class="big-cd">--</div>
     <dl class="kv">
@@ -295,7 +295,7 @@ tr.pass-row.hl{opacity:1;background:rgba(76,201,240,.18);box-shadow:inset 3px 0 
       <dt>Pass Doppler Range</dt><dd id="t-dop-rng">--</dd>
     </dl>
   </section>
-  <section class="card c4">
+  <section class="card c4 m-sdr">
     <div class="ch"><h2>SDR &amp; Decoder</h2><span id="d-started" class="pill">--</span></div>
     <dl class="kv">
       <dt>Hardware</dt><dd id="d-hw">--</dd>
@@ -305,7 +305,7 @@ tr.pass-row.hl{opacity:1;background:rgba(76,201,240,.18);box-shadow:inset 3px 0 
     </dl>
     <div id="d-vfos" class="sub-muted"></div>
   </section>
-  <section class="card c4">
+  <section class="card c4 m-rot">
     <div class="ch"><h2>Rotator</h2><span id="r-status" class="pill">--</span></div>
     <dl class="kv">
       <dt>Requested Az / El</dt><dd id="r-req">--</dd>
@@ -314,7 +314,7 @@ tr.pass-row.hl{opacity:1;background:rgba(76,201,240,.18);box-shadow:inset 3px 0 
     </dl>
   </section>
 
-  <section class="card c5">
+  <section class="card c5 m-sky">
     <div class="ch"><h2>Sky Track (Az / El)</h2><div style="display:flex;gap:6px;align-items:center"><span id="polar-preview-pill" class="pill live" style="display:none"></span><button type="button" class="btn" id="polar-preview-clear" style="display:none;border:1px solid var(--line);border-radius:6px">Live</button><span id="polar-hint" class="sub-muted">Hover for Az/El &amp; pass point</span></div></div>
     <div class="polar-wrap"><svg id="polar-svg" viewBox="0 0 320 320"></svg></div>
     <div class="legend">
@@ -324,7 +324,7 @@ tr.pass-row.hl{opacity:1;background:rgba(76,201,240,.18);box-shadow:inset 3px 0 
       <span class="lg-i" id="polar-minel-lg" style="display:none"><span class="lg-sw" style="background:var(--warn)"></span><span id="polar-minel-txt">Min El</span></span>
     </div>
   </section>
-  <section class="card c7" id="fft-card">
+  <section class="card c7 m-fft" id="fft-card">
     <div class="ch">
       <h2>RF Spectrum (FFT)</h2>
       <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
@@ -340,7 +340,7 @@ tr.pass-row.hl{opacity:1;background:rgba(76,201,240,.18);box-shadow:inset 3px 0 
     <div id="fft-legend" class="legend"></div>
   </section>
 
-  <section class="card c12">
+  <section class="card c12 m-tl">
     <div class="ch">
       <h2>Schedule Timeline</h2>
       <div style="display:flex;gap:6px;align-items:center">
@@ -352,7 +352,7 @@ tr.pass-row.hl{opacity:1;background:rgba(76,201,240,.18);box-shadow:inset 3px 0 
     </div>
     <div class="tl-wrap"><svg id="tl-svg"></svg></div>
   </section>
-  <section class="card c12">
+  <section class="card c12 m-passes">
     <div class="ch"><h2>Passes</h2><span id="pass-count" class="sub-muted">--</span></div>
     <div class="tbl-wrap">
       <table>
