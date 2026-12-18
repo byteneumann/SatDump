@@ -264,7 +264,7 @@ void AutoTrackApp::setup_schedular_callbacks()
                     if (satdump::db_keplers->get_from_norad(obj.norad).has_value())
                         name = satdump::db_keplers->get_from_norad(obj.norad)->name;
                     name += " - " + format_notated(dl.frequency, "Hz");
-                    add_vfo_live(id, name, dl.frequency, dl.pipeline_selector->selected_pipeline, dl.pipeline_selector->getParameters());
+                    add_vfo_live(id, name, dl.frequency, dl.pipeline_selector->selected_pipeline, dl.pipeline_selector->getParameters(), obj.norad);
                 }
 
                 if (dl.record)
@@ -303,6 +303,7 @@ void AutoTrackApp::setup_schedular_callbacks()
 
             if (obj.downlinks[0].live)
             {
+                active_norad = obj.norad;
                 pipeline_params = obj.downlinks[0].pipeline_selector->getParameters();
                 selected_pipeline = obj.downlinks[0].pipeline_selector->selected_pipeline;
                 start_processing();

@@ -1,8 +1,80 @@
 #include "autotrack.h"
 #include "common/utils.h"
+#include "init.h"
 #include "logger.h"
 #include "utils/thread_priority.h"
 #include "utils/time.h"
+#include <cctype>
+#include <cmath>
+#include <ctime>
+#include <filesystem>
+
+namespace
+{
+    std::string make_safe_token(const std::string &str)
+    {
+        std::string safe;
+        for (unsigned char c : str)
+        {
+            if (std::isalnum(c))
+                safe.push_back(static_cast<char>(c));
+            else if (safe.empty() || safe.back() != '_')
+                safe.push_back('_');
+        }
+        if (!safe.empty() && safe.back() == '_')
+            safe.pop_back();
+        return safe;
+    }
+} // namespace
+
+std::string AutoTrackApp::prepare_pass_output_dir(time_t t, double freq, const std::string &pipeline_id, const nlohmann::json &params, int norad)
+{
+    std::tm *tm_utc = gmtime(&t);
+    char ts_buf[32];
+    if (tm_utc)
+        std::strftime(ts_buf, sizeof(ts_buf), "%Y-%m-%d_%H-%M", tm_utc);
+    else
+        std::snprintf(ts_buf, sizeof(ts_buf), "%lld", static_cast<long long>(t));
+
+    std::string folder_name = std::string(ts_buf) + "_" + make_safe_token(pipeline_id);
+
+    int eff_norad = norad;
+    if (params.contains("satellite_norad") && params["satellite_norad"].is_number())
+        eff_norad = params["satellite_norad"].get<int>();
+    if (eff_norad > 0)
+        folder_name += "_" + std::to_string(eff_norad);
+
+    std::string sat_name;
+    if (params.contains("satellite_name") && params["satellite_name"].is_string())
+        sat_name = make_safe_token(params["satellite_name"].get<std::string>());
+    if (sat_name.empty() && eff_norad > 0 && satdump::db_keplers)
+    {
+        auto tle = satdump::db_keplers->get_from_norad(eff_norad);
+        if (tle.has_value())
+            sat_name = make_safe_token(tle->name);
+    }
+    if (!sat_name.empty())
+        folder_name += "_" + sat_name;
+
+    double eff_freq = freq;
+    if (params.contains("satellite_frequency") && params["satellite_frequency"].is_number())
+        eff_freq = params["satellite_frequency"].get<double>();
+    long long hz = std::llround(eff_freq);
+    if (hz > 0)
+        folder_name += "_" + std::to_string(hz) + "Hz";
+
+    if (params.contains("modulation_type") && params["modulation_type"].is_string())
+    {
+        std::string mode = make_safe_token(params["modulation_type"].get<std::string>());
+        if (!mode.empty())
+            folder_name += "_" + mode;
+    }
+
+    std::string output_dir = d_output_folder + "/" + folder_name;
+    std::filesystem::create_directories(output_dir);
+    logger->info("Generated folder name : " + output_dir);
+    return output_dir;
+}
 
 void AutoTrackApp::start_processing()
 {
@@ -18,7 +90,7 @@ void AutoTrackApp::start_processing()
 
     try
     {
-        pipeline_output_dir = prepareAutomatedPipelineFolder(time(0), source_ptr->d_frequency, selected_pipeline.id, d_output_folder);
+        pipeline_output_dir = prepare_pass_output_dir(time(0), source_ptr->d_frequency, selected_pipeline.id, pipeline_params, active_norad);
         live_pipeline = std::make_unique<satdump::pipeline::LivePipeline>(selected_pipeline, pipeline_params, pipeline_output_dir);
         splitter->reset_output("live");
         live_pipeline->start(splitter->get_output("live"), main_thread_pool);

@@ -3,7 +3,7 @@
 #include "logger.h"
 #include "utils/time.h"
 
-void AutoTrackApp::add_vfo_live(std::string id, std::string name, double freq, satdump::pipeline::Pipeline vpipeline, nlohmann::json vpipeline_params)
+void AutoTrackApp::add_vfo_live(std::string id, std::string name, double freq, satdump::pipeline::Pipeline vpipeline, nlohmann::json vpipeline_params, int norad)
 {
     vfos_mtx.lock();
 
@@ -22,7 +22,7 @@ void AutoTrackApp::add_vfo_live(std::string id, std::string name, double freq, s
         vpipeline_params["buffer_size"] = dsp::STREAM_BUFFER_SIZE; // This is required, as we WILL go over the (usually) default 8192 size
         vpipeline_params["start_timestamp"] = (double)time(0);     // Some pipelines need this
 
-        std::string output_dir = prepareAutomatedPipelineFolder(time(0), freq, vpipeline.id, d_output_folder);
+        std::string output_dir = prepare_pass_output_dir(time(0), freq, vpipeline.id, vpipeline_params, norad);
 
         wipInfo.output_dir = output_dir;
 

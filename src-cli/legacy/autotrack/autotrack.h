@@ -72,6 +72,9 @@ private:
     satdump::pipeline::Pipeline selected_pipeline;
     nlohmann::json pipeline_params;
     std::string pipeline_output_dir;
+    int active_norad = -1;
+
+    std::string prepare_pass_output_dir(time_t t, double freq, const std::string &pipeline_id, const nlohmann::json &params, int norad = -1);
 
     bool is_processing = false;
     void start_processing();
@@ -111,7 +114,7 @@ private: // VFO Stuff
     std::mutex vfos_mtx;
     std::vector<VFOInfo> vfo_list;
 
-    void add_vfo_live(std::string id, std::string name, double freq, satdump::pipeline::Pipeline vpipeline, nlohmann::json vpipeline_params);
+    void add_vfo_live(std::string id, std::string name, double freq, satdump::pipeline::Pipeline vpipeline, nlohmann::json vpipeline_params, int norad = -1);
     void add_vfo_reco(std::string id, std::string name, double freq, dsp::BasebandType type, int decimation = -1);
     void del_vfo(std::string id);
 

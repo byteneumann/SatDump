@@ -139,6 +139,19 @@ namespace generic_analog
                 output_file_hint.append(make_safe_string(std::to_string(d_parameters["satellite_frequency"].get<nlohmann::json::number_unsigned_t>()) + "Hz"));
             }
 
+            // append modulation mode to filename (no spaces)
+            const char *mode_str = "AM";
+            if (modulation_type == ModulationType::NFM)
+                mode_str = "NFM";
+            else if (modulation_type == ModulationType::USB)
+                mode_str = "USB";
+            else if (modulation_type == ModulationType::LSB)
+                mode_str = "LSB";
+            else if (modulation_type == ModulationType::CW)
+                mode_str = "CW";
+            output_file_hint.push_back('_');
+            output_file_hint.append(mode_str);
+
             data_out = std::ofstream(output_file_hint + ".wav", std::ios::binary);
             d_output_file = output_file_hint + ".wav";
         }
