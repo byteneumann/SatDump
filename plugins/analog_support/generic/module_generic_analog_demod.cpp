@@ -5,6 +5,8 @@
 #include "imgui/imgui.h"
 #include "logger.h"
 #include <cmath>
+#include <ctime>
+#include <filesystem>
 #include <volk/volk.h>
 #ifndef _WIN32
 #include <arpa/inet.h>
@@ -118,28 +120,20 @@ namespace generic_analog
         std::string output_file_hint = d_output_file_hint;
         if (output_to_file)
         {
-            // append satellite NORAD number to filename
-            if (d_parameters.contains("satellite_norad"))
+            time_t ts_val = time(0);
+            if (d_parameters.contains("start_timestamp") && d_parameters["start_timestamp"].is_number())
             {
-                output_file_hint.push_back('_');
-                output_file_hint.append(make_safe_string(std::to_string(d_parameters["satellite_norad"].get<nlohmann::json::number_unsigned_t>())));
+                double start_ts = d_parameters["start_timestamp"].get<double>();
+                if (start_ts > 0)
+                    ts_val = static_cast<time_t>(start_ts);
             }
+            std::tm *tm_utc = gmtime(&ts_val);
+            char ts_buf[32];
+            if (tm_utc)
+                std::strftime(ts_buf, sizeof(ts_buf), "%Y-%m-%d_%H-%M", tm_utc);
+            else
+                std::snprintf(ts_buf, sizeof(ts_buf), "%lld", static_cast<long long>(ts_val));
 
-            // append satellite name to filename
-            if (d_parameters.contains("satellite_name") && d_parameters["satellite_name"].get<nlohmann::json::string_t>().size() > 0)
-            {
-                output_file_hint.push_back('_');
-                output_file_hint.append(make_safe_string(d_parameters["satellite_name"]));
-            }
-
-            // append satellite downlink frequency to filename
-            if (d_parameters.contains("satellite_frequency"))
-            {
-                output_file_hint.push_back('_');
-                output_file_hint.append(make_safe_string(std::to_string(d_parameters["satellite_frequency"].get<nlohmann::json::number_unsigned_t>()) + "Hz"));
-            }
-
-            // append modulation mode to filename (no spaces)
             const char *mode_str = "AM";
             if (modulation_type == ModulationType::NFM)
                 mode_str = "NFM";
@@ -149,8 +143,36 @@ namespace generic_analog
                 mode_str = "LSB";
             else if (modulation_type == ModulationType::CW)
                 mode_str = "CW";
-            output_file_hint.push_back('_');
-            output_file_hint.append(mode_str);
+
+            std::string stem = std::string(ts_buf) + "_" + mode_str;
+
+            // append satellite NORAD number
+            if (d_parameters.contains("satellite_norad") && d_parameters["satellite_norad"].is_number())
+            {
+                long long norad = std::llround(d_parameters["satellite_norad"].get<double>());
+                if (norad > 0)
+                    stem += "_" + std::to_string(norad);
+            }
+
+            // append satellite name
+            if (d_parameters.contains("satellite_name") && d_parameters["satellite_name"].is_string())
+            {
+                std::string sname = make_safe_string(d_parameters["satellite_name"].get<std::string>());
+                if (!sname.empty())
+                    stem += "_" + sname;
+            }
+
+            // append satellite downlink frequency
+            if (d_parameters.contains("satellite_frequency") && d_parameters["satellite_frequency"].is_number())
+            {
+                long long hz = std::llround(d_parameters["satellite_frequency"].get<double>());
+                if (hz > 0)
+                    stem += "_" + std::to_string(hz) + "Hz";
+            }
+
+            std::filesystem::path base_hint(d_output_file_hint);
+            std::filesystem::path parent_dir = base_hint.parent_path();
+            output_file_hint = (parent_dir.empty() ? std::filesystem::path(stem) : (parent_dir / stem)).string();
 
             data_out = std::ofstream(output_file_hint + ".wav", std::ios::binary);
             d_output_file = output_file_hint + ".wav";

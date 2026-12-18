@@ -36,7 +36,14 @@ std::string AutoTrackApp::prepare_pass_output_dir(time_t t, double freq, const s
     else
         std::snprintf(ts_buf, sizeof(ts_buf), "%lld", static_cast<long long>(t));
 
-    std::string folder_name = std::string(ts_buf) + "_" + make_safe_token(pipeline_id);
+    std::string primary_tok = make_safe_token(pipeline_id);
+    if (params.contains("modulation_type") && params["modulation_type"].is_string())
+    {
+        std::string mode = make_safe_token(params["modulation_type"].get<std::string>());
+        if (!mode.empty())
+            primary_tok = mode;
+    }
+    std::string folder_name = std::string(ts_buf) + "_" + primary_tok;
 
     int eff_norad = norad;
     if (params.contains("satellite_norad") && params["satellite_norad"].is_number())
@@ -63,13 +70,6 @@ std::string AutoTrackApp::prepare_pass_output_dir(time_t t, double freq, const s
     if (hz > 0)
         folder_name += "_" + std::to_string(hz) + "Hz";
 
-    if (params.contains("modulation_type") && params["modulation_type"].is_string())
-    {
-        std::string mode = make_safe_token(params["modulation_type"].get<std::string>());
-        if (!mode.empty())
-            folder_name += "_" + mode;
-    }
-
     std::string output_dir = d_output_folder + "/" + folder_name;
     std::filesystem::create_directories(output_dir);
     logger->info("Generated folder name : " + output_dir);
@@ -83,14 +83,15 @@ void AutoTrackApp::start_processing()
 
     live_pipeline_mtx.lock();
     logger->trace("Start pipeline...");
+    time_t pass_t = time(0);
     pipeline_params["samplerate"] = get_samplerate();
     pipeline_params["baseband_format"] = "cf32";
     pipeline_params["buffer_size"] = dsp::STREAM_BUFFER_SIZE; // This is required, as we WILL go over the (usually) default 8192 size
-    pipeline_params["start_timestamp"] = (double)time(0);     // Some pipelines need this
+    pipeline_params["start_timestamp"] = (double)pass_t;     // Some pipelines need this
 
     try
     {
-        pipeline_output_dir = prepare_pass_output_dir(time(0), source_ptr->d_frequency, selected_pipeline.id, pipeline_params, active_norad);
+        pipeline_output_dir = prepare_pass_output_dir(pass_t, source_ptr->d_frequency, selected_pipeline.id, pipeline_params, active_norad);
         live_pipeline = std::make_unique<satdump::pipeline::LivePipeline>(selected_pipeline, pipeline_params, pipeline_output_dir);
         splitter->reset_output("live");
         live_pipeline->start(splitter->get_output("live"), main_thread_pool);

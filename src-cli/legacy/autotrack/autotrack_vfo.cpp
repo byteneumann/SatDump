@@ -17,12 +17,13 @@ void AutoTrackApp::add_vfo_live(std::string id, std::string name, double freq, s
         wipInfo.pipeline_params = vpipeline_params;
         wipInfo.lpool = std::make_shared<ctpl::thread_pool>(8);
 
+        time_t pass_t = time(0);
         vpipeline_params["samplerate"] = get_samplerate();
         vpipeline_params["baseband_format"] = "cf32";
         vpipeline_params["buffer_size"] = dsp::STREAM_BUFFER_SIZE; // This is required, as we WILL go over the (usually) default 8192 size
-        vpipeline_params["start_timestamp"] = (double)time(0);     // Some pipelines need this
+        vpipeline_params["start_timestamp"] = (double)pass_t;     // Some pipelines need this
 
-        std::string output_dir = prepare_pass_output_dir(time(0), freq, vpipeline.id, vpipeline_params, norad);
+        std::string output_dir = prepare_pass_output_dir(pass_t, freq, vpipeline.id, vpipeline_params, norad);
 
         wipInfo.output_dir = output_dir;
 
