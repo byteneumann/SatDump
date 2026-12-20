@@ -232,7 +232,25 @@ header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-betw
 .grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:12px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px;min-width:0}
 .c4{grid-column:span 4}.c5{grid-column:span 5}.c7{grid-column:span 7}.c8{grid-column:span 8}.c12{grid-column:span 12}
-@media(max-width:960px){.c4,.c5,.c7,.c8{grid-column:span 12}.m-target{order:1}.m-sky{order:2}.m-tl{order:3}.m-passes{order:4}.m-fft{order:5}.m-sdr{order:6}.m-rot{order:7}}
+@media(max-width:960px){
+  .c4,.c5,.c7,.c8{grid-column:span 12}
+  .m-target{order:1}.m-tl{order:2}.m-passes{order:3}.m-sky{order:4}.m-fft{order:5}.m-sdr{order:6}.m-rot{order:7}
+  .wrap{padding:6px 8px 20px}
+  header{padding:6px 10px;gap:6px;margin-bottom:6px}
+  .title{font-size:.95rem}.clock{font-size:.82rem}#hdr-hw{display:none}
+  .grid{gap:8px}.card{padding:8px 10px;gap:5px}.ch{padding-bottom:4px;gap:6px}
+  .btn{padding:3px 7px;font-size:.72rem}.legend{gap:5px 8px;font-size:.7rem}
+  #polar-hint,.hide-sm{display:none}
+  .fft-wrap{min-height:260px}
+}
+@media(max-width:600px){.plain-link{display:none}}
+@media(max-width:440px){.sh-dop{display:none}}
+.sky-hud{display:flex;align-items:center;justify-content:space-between;gap:4px 10px;flex-wrap:wrap;padding:5px 8px;background:var(--panel2);border:1px solid var(--line);border-radius:6px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.8rem}
+.sh-name{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;font-weight:700;color:var(--text);max-width:44%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sh-cd{font-weight:700;color:var(--accent)}.sh-cd.aos{color:var(--warn)}
+.sh-ang{color:var(--dim);font-size:.76rem}.sh-ang strong{color:var(--text);font-size:.92rem;font-weight:700}.sh-ang strong.up{color:var(--ok)}
+.sh-dop{color:var(--ok);font-size:.74rem}
+.track-exit{display:none}
 .ch{display:flex;align-items:center;justify-content:space-between;gap:8px;border-bottom:1px solid var(--line);padding-bottom:6px;flex-wrap:wrap}
 .ch h2{margin:0;font-size:.82rem;text-transform:uppercase;letter-spacing:.08em;color:var(--dim)}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:.86rem}
@@ -242,8 +260,22 @@ header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-betw
 .tz{display:inline-block;padding:0 4px;margin-left:4px;font-size:.68rem;font-weight:700;border-radius:3px;background:var(--panel2);border:1px solid var(--line);color:var(--dim);vertical-align:middle}
 .polar-wrap{position:relative;width:100%;max-width:340px;margin:0 auto;aspect-ratio:1/1}
 .polar-wrap svg{width:100%;height:100%;display:block;cursor:crosshair;user-select:none}
-.fft-wrap{position:relative;width:100%;height:310px}
-.fft-wrap canvas{width:100%;height:100%;display:block;border-radius:6px;background:#090c11;border:1px solid var(--line);cursor:crosshair}
+.fft-wrap{position:relative;width:100%;flex:1 1 auto;min-height:310px}
+.fft-wrap canvas{position:absolute;inset:0;width:100%;height:100%;display:block;border-radius:6px;background:#090c11;border:1px solid var(--line);cursor:crosshair}
+body.track-mode{height:100vh;height:100dvh;overflow:hidden}
+body.track-mode .wrap{max-width:none;height:100%;padding:4px 6px;display:flex;flex-direction:column;overflow:hidden}
+body.track-mode header,body.track-mode .m-target,body.track-mode .m-tl,body.track-mode .m-passes,body.track-mode .m-sdr,body.track-mode .m-rot{display:none}
+body.track-mode .grid{flex:1 1 0;min-height:0;display:flex;flex-direction:column;gap:6px}
+body.track-mode .card{padding:6px 8px;gap:4px}
+body.track-mode .m-sky{order:1;flex:1 1 52%;min-height:0;height:auto;max-height:none}
+body.track-mode .m-fft{order:2;flex:1 1 48%;min-height:0;height:auto;max-height:none}
+body.track-mode .polar-wrap{flex:1 1 0;min-height:0;width:100%;max-width:none;aspect-ratio:auto}
+body.track-mode .polar-wrap svg{position:absolute;inset:0;width:100%;height:100%}
+body.track-mode .fft-wrap{flex:1 1 0;min-height:120px;height:auto}
+body.track-mode #polar-hint{display:none}
+body.track-mode .track-exit{display:inline-flex;align-items:center}
+@media(max-height:720px){body.track-mode .m-sky .legend,body.track-mode #fft-legend{display:none}}
+@media(orientation:landscape) and (max-height:540px){body.track-mode .grid{flex-direction:row}body.track-mode .m-sky{flex:1 1 46%}body.track-mode .m-fft{flex:1 1 54%}}
 .tl-wrap{position:relative;width:100%;overflow-x:auto}
 .tl-wrap svg{width:100%;min-width:560px;display:block}
 .tl-pass{cursor:pointer}
@@ -277,7 +309,8 @@ tr.pass-row.hl{opacity:1;background:rgba(76,201,240,.18);box-shadow:inset 3px 0 
       <button type="button" class="btn on" id="tz-utc">UTC</button>
       <button type="button" class="btn" id="tz-loc">Local</button>
     </div>
-    <a href="/status" class="sub-muted" style="text-decoration:none;border:1px solid var(--line);padding:3px 7px;border-radius:6px">Plain view</a>
+    <button type="button" class="btn" id="track-toggle" style="border:1px solid var(--line);border-radius:6px" title="Fullscreen Radar + FFT hand-tracking view">Track</button>
+    <a href="/status" class="sub-muted plain-link" style="text-decoration:none;border:1px solid var(--line);padding:3px 7px;border-radius:6px">Plain view</a>
   </div>
 </header>
 )SD_HTML_HEAD")
@@ -315,8 +348,15 @@ tr.pass-row.hl{opacity:1;background:rgba(76,201,240,.18);box-shadow:inset 3px 0 
   </section>
 
   <section class="card c5 m-sky">
-    <div class="ch"><h2>Sky Track (Az / El)</h2><div style="display:flex;gap:6px;align-items:center"><span id="polar-preview-pill" class="pill live" style="display:none"></span><button type="button" class="btn" id="polar-preview-clear" style="display:none;border:1px solid var(--line);border-radius:6px">Live</button><span id="polar-hint" class="sub-muted">Hover for Az/El &amp; pass point</span></div></div>
-    <div class="polar-wrap"><svg id="polar-svg" viewBox="0 0 320 320"></svg></div>
+    <div class="ch"><h2>Sky Track (Az / El)</h2><div style="display:flex;gap:6px;align-items:center"><span id="polar-preview-pill" class="pill live" style="display:none"></span><button type="button" class="btn" id="polar-preview-clear" style="display:none;border:1px solid var(--line);border-radius:6px">Live</button><span id="polar-hint" class="sub-muted">Hover for Az/El &amp; pass point</span><button type="button" class="btn on track-exit" id="track-exit" style="border:1px solid var(--line);border-radius:6px" title="Exit hand-tracking split view">Exit</button></div></div>
+    <div id="sky-hud" class="sky-hud">
+      <span id="sh-name" class="sh-name">--</span>
+      <span id="sh-cd" class="sh-cd">--</span>
+      <span class="sh-ang">AZ <strong id="sh-az">--&deg;</strong></span>
+      <span class="sh-ang">EL <strong id="sh-el">--&deg;</strong></span>
+      <span id="sh-dop" class="sh-dop">--</span>
+    </div>
+    <div class="polar-wrap"><svg id="polar-svg" viewBox="0 0 320 320" preserveAspectRatio="xMidYMid meet"></svg></div>
     <div class="legend">
       <span class="lg-i"><span class="lg-sw" style="background:var(--track)"></span>Pass arc</span>
       <span class="lg-i"><span class="lg-sw" style="background:var(--bad)"></span>Satellite</span>
@@ -330,10 +370,10 @@ tr.pass-row.hl{opacity:1;background:rgba(76,201,240,.18);box-shadow:inset 3px 0 
       <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
         <div class="btn-grp">
           <button type="button" class="btn on" data-span="0">Full</button>
-          <button type="button" class="btn" data-span="200000">&plusmn;100 kHz</button>
-          <button type="button" class="btn" data-span="50000">&plusmn;25 kHz</button>
+          <button type="button" class="btn" data-span="200000">&plusmn;100<span class="hide-sm"> </span>k<span class="hide-sm">Hz</span></button>
+          <button type="button" class="btn" data-span="50000">&plusmn;25<span class="hide-sm"> </span>k<span class="hide-sm">Hz</span></button>
         </div>
-        <button type="button" class="btn" id="fft-peak" style="border:1px solid var(--line);border-radius:6px">Peak Hold</button>
+        <button type="button" class="btn" id="fft-peak" style="border:1px solid var(--line);border-radius:6px">Peak<span class="hide-sm"> Hold</span></button>
       </div>
     </div>
     <div class="fft-wrap"><canvas id="fft-cv"></canvas></div>
@@ -487,15 +527,18 @@ function dopplerBandHz(f0){
 function updateClock(){
   const nowSec=(Date.now()+srvOffsetMs)/1000;
   const dt=new Date(nowSec*1000), utc=(tzMode==='utc');
-  const txt=`${utc?dt.getUTCFullYear():dt.getFullYear()}-${pad2((utc?dt.getUTCMonth():dt.getMonth())+1)}-${pad2(utc?dt.getUTCDate():dt.getDate())} `
-    +`${pad2(utc?dt.getUTCHours():dt.getHours())}:${pad2(utc?dt.getUTCMinutes():dt.getMinutes())}:${pad2(utc?dt.getUTCSeconds():dt.getSeconds())} ${utc?'UTC':'Local'}`;
-  $('hdr-clock').textContent=txt;
+  const timePart=`${pad2(utc?dt.getUTCHours():dt.getHours())}:${pad2(utc?dt.getUTCMinutes():dt.getMinutes())}:${pad2(utc?dt.getUTCSeconds():dt.getSeconds())} ${utc?'UTC':'Local'}`;
+  const datePart=`${utc?dt.getUTCFullYear():dt.getFullYear()}-${pad2((utc?dt.getUTCMonth():dt.getMonth())+1)}-${pad2(utc?dt.getUTCDate():dt.getDate())} `;
+  $('hdr-clock').textContent=window.innerWidth<520?timePart:(datePart+timePart);
   if(state){
     const ot=state.object_tracker||{};
     if(ot.next_aos_time>0||ot.next_los_time>0){
       const rem=ot.next_event_is_aos?(ot.next_aos_time-nowSec):(ot.next_los_time-nowSec);
       if(Number.isFinite(rem)){
-        $('t-cd').textContent=(ot.next_event_is_aos?'AOS in ':'LOS in ')+fmtDur(Math.max(0,rem));
+        const cdStr=fmtDur(Math.max(0,rem));
+        $('t-cd').textContent=(ot.next_event_is_aos?'AOS in ':'LOS in ')+cdStr;
+        const shCd=$('sh-cd');
+        if(shCd)shCd.textContent=(ot.next_event_is_aos?'AOS ':'LOS ')+cdStr;
       }
     }
   }
@@ -525,10 +568,24 @@ function renderStatus(){
   const pos=ot.sat_current_pos||{};
   $('t-pos').textContent=`${fmtNum(pos.az,1)}° / ${fmtNum(pos.el,1)}° / ${ot.sat_current_range!=null?fmtNum(ot.sat_current_range,0)+' km':'--'}`;
 
+  if($('sh-name'))$('sh-name').textContent=ot.object_name||'--';
+  const shCd=$('sh-cd');
+  if(shCd){
+    shCd.className='sh-cd'+(isAos?' aos':'');
+    shCd.textContent=(ot.next_aos_time>0||ot.next_los_time>0)?((ot.next_event_is_aos?'AOS ':'LOS ')+fmtDur(Math.max(0,rem))):'--';
+  }
+  if($('sh-az'))$('sh-az').textContent=fmtNum(pos.az,1)+'°';
+  const shEl=$('sh-el');
+  if(shEl){
+    shEl.textContent=fmtNum(pos.el,1)+'°';
+    shEl.className=(pos.el>0)?'up':'';
+  }
+
   if(f0>0&&ot.sat_range_rate!=null){
     const df=-f0*ot.sat_range_rate/C_KM_S;
     $('t-dop-live').textContent=`${(df>=0?'+':'')}${(df/1000).toFixed(2)} kHz (${fmtMhz(f0+df)} MHz)`;
-  }else{$('t-dop-live').textContent='--';}
+    if($('sh-dop'))$('sh-dop').textContent=`${(df>=0?'+':'')}${(df/1000).toFixed(1)}k`;
+  }else{$('t-dop-live').textContent='--';if($('sh-dop'))$('sh-dop').textContent='--';}
   if(f0>0){
     const db=dopplerBandHz(f0);
     $('t-dop-rng').textContent=`${(db.dfLow/1000).toFixed(2)} .. +${(db.dfHigh/1000).toFixed(2)} kHz`+(db.estimated?' (est)':'');
@@ -618,6 +675,12 @@ function renderPolar(){
   [['N',cx,cy-R-5,'middle'],['E',cx+R+8,cy+4,'start'],['S',cx,cy+R+13,'middle'],['W',cx-R-8,cy+4,'end']].forEach(([l,x,y,anc])=>{
     h+=`<text x="${x}" y="${y}" fill="#9eb0ca" font-size="11" font-weight="700" text-anchor="${anc}">${l}</text>`;
   });
+  [['NE',45],['SE',135],['SW',225],['NW',315]].forEach(([l,a])=>{
+    const rad=a*Math.PI/180, rr=R+9;
+    const x=cx+Math.sin(rad)*rr, y=cy-Math.cos(rad)*rr+3;
+    h+=`<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" fill="#5e6e87" font-size="9" font-weight="600" text-anchor="middle">${l}</text>`;
+  });
+  const sp=ot.sat_current_pos||{};
   if(pts.length>1){
     const arcCol=disp.isPreview?'#4cc9f0':'#fb923c';
     const d=pts.map((p,i)=>{const [x,y]=azelXY(p.az,p.el);return (i?'L':'M')+x.toFixed(1)+','+y.toFixed(1);}).join(' ');
@@ -625,14 +688,20 @@ function renderPolar(){
     const pA=pts[0], pL=pts[pts.length-1];
     let pMax=pA; pts.forEach(p=>{if(p.el>pMax.el)pMax=p;});
     const [ax,ay]=azelXY(pA.az,pA.el),[lx,ly]=azelXY(pL.az,pL.el),[mx,my]=azelXY(pMax.az,pMax.el);
+    if(!disp.isPreview&&!(sp.el>0)){
+      h+=`<line x1="${cx}" y1="${cy}" x2="${ax.toFixed(1)}" y2="${ay.toFixed(1)}" stroke="rgba(56,211,153,0.3)" stroke-width="1.2" stroke-dasharray="3 3"/>`;
+    }
     h+=`<circle cx="${ax.toFixed(1)}" cy="${ay.toFixed(1)}" r="4" fill="#38d399"/><text x="${(ax+6).toFixed(1)}" y="${(ay-4).toFixed(1)}" fill="#38d399" font-size="10" font-weight="700">AOS</text>`;
     h+=`<circle cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" r="4" fill="#ef4444"/><text x="${(lx+6).toFixed(1)}" y="${(ly+4).toFixed(1)}" fill="#ef4444" font-size="10" font-weight="700">LOS</text>`;
-    h+=`<circle cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="3.5" fill="#fbbf24"/>`;
+    const mLx=Math.max(18,Math.min(290,mx+6)), mLy=Math.max(18,Math.min(308,my-5));
+    h+=`<circle cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="3.5" fill="#fbbf24"/><text x="${mLx.toFixed(1)}" y="${mLy.toFixed(1)}" fill="#fbbf24" font-size="9.5" font-weight="700">${Math.round(pMax.el)}°</text>`;
   }
-  const sp=ot.sat_current_pos||{};
   if(!disp.isPreview&&sp.el>0){
     const [sx,sy]=azelXY(sp.az,sp.el);
-    h+=`<circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="6" fill="#ef4444" stroke="#fff" stroke-width="1.5"/>`;
+    const [hx,hy]=azelXY(sp.az,0);
+    h+=`<line x1="${cx}" y1="${cy}" x2="${hx.toFixed(1)}" y2="${hy.toFixed(1)}" stroke="rgba(239,68,68,0.4)" stroke-width="1.2" stroke-dasharray="4 3"/>`;
+    h+=`<circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="11" fill="rgba(239,68,68,0.28)"/>`;
+    h+=`<circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="6" fill="#ef4444" stroke="#fff" stroke-width="2"/>`;
   }
   if(!disp.isPreview&&ot.rotator_connected){
     const ra=ot.rot_current_pos||{}, rq=ot.rot_current_req_pos||{};
@@ -650,7 +719,9 @@ function renderPolar(){
 $('polar-svg').onmousemove=function(ev){
   if(!state)return;
   const r=this.getBoundingClientRect();
-  const x=(ev.clientX-r.left)*(320/r.width)-160, y=(ev.clientY-r.top)*(320/r.height)-160;
+  const s=Math.min(r.width,r.height);
+  const ox=r.left+(r.width-s)/2, oy=r.top+(r.height-s)/2;
+  const x=(ev.clientX-ox)*(320/s)-160, y=(ev.clientY-oy)*(320/s)-160;
   const dist=Math.hypot(x,y), R=132;
   if(dist>R+12){hideTip();return;}
   const clamped=Math.min(R,dist);
@@ -682,7 +753,7 @@ function drawFft(hoverPx=null){
   const cv=$('fft-cv');if(!cv)return;
   const dpr=window.devicePixelRatio||1;
   const rect=cv.getBoundingClientRect();
-  const W=Math.max(300,Math.floor(rect.width)), H=Math.max(200,Math.floor(rect.height));
+  const W=Math.max(200,Math.floor(rect.width)), H=Math.max(120,Math.floor(rect.height));
   if(cv.width!==Math.floor(W*dpr)||cv.height!==Math.floor(H*dpr)){cv.width=Math.floor(W*dpr);cv.height=Math.floor(H*dpr);}
   const ctx=cv.getContext('2d');
   ctx.setTransform(dpr,0,0,dpr,0,0);
@@ -696,24 +767,27 @@ function drawFft(hoverPx=null){
   const viewCenter=(spanHz>0&&f0>0)?f0:fullCenter;
   const viewBw=(spanHz>0&&fullBw>0)?Math.min(spanHz,fullBw):fullBw;
   lastFftMeta={centerHz:viewCenter,bwHz:viewBw,targetHz:f0};
-  const padL=46,padR=12,padT=14,padB=24,pw=W-padL-padR,ph=H-padT-padB;
+  const padL=W<440?40:46,padR=10,padT=12,padB=20,pw=W-padL-padR,ph=H-padT-padB;
+  const yTicks=ph<170?4:6;
+  const xTicks=pw<360?4:(pw<560?6:8);
   const sMin=Number.isFinite(d.scale_min)?d.scale_min:-120;
   const sMax=Number.isFinite(d.scale_max)?d.scale_max:0;
   const xOfF=f=>viewBw>0?(padL+((f-(viewCenter-viewBw/2))/viewBw)*pw):(padL+pw/2);
   const yOfDb=db=>padT+ph*(1-Math.max(0,Math.min(1,(db-sMin)/(sMax-sMin||1))));
 
-  ctx.strokeStyle='#1f2837';ctx.lineWidth=1;ctx.font='11px ui-monospace,monospace';ctx.fillStyle='#7e8ba3';
-  for(let g=0;g<=6;g++){
-    const db=sMin+(sMax-sMin)*(g/6),y=yOfDb(db);
+  ctx.strokeStyle='#1f2837';ctx.lineWidth=1;ctx.font=(W<420?'10':'11')+'px ui-monospace,monospace';ctx.fillStyle='#7e8ba3';
+  for(let g=0;g<=yTicks;g++){
+    const db=sMin+(sMax-sMin)*(g/yTicks),y=yOfDb(db);
     ctx.beginPath();ctx.moveTo(padL,y);ctx.lineTo(W-padR,y);ctx.stroke();
-    ctx.fillText(Math.round(db)+' dB',4,y+4);
+    ctx.fillText(Math.round(db)+(W<440?'':' dB'),4,y+4);
   }
   if(viewBw>0&&viewCenter>0){
-    for(let i=0;i<=8;i++){
-      const f=viewCenter-viewBw/2+(viewBw*i/8),x=xOfF(f);
+    const lblW=W<420?44:54;
+    for(let i=0;i<=xTicks;i++){
+      const f=viewCenter-viewBw/2+(viewBw*i/xTicks),x=xOfF(f);
       ctx.beginPath();ctx.moveTo(x,padT);ctx.lineTo(x,padT+ph);ctx.stroke();
       const lbl=(f/1e6).toFixed(viewBw<300000?4:3);
-      ctx.fillText(lbl,Math.max(padL,Math.min(W-56,x-20)),H-6);
+      ctx.fillText(lbl,Math.max(padL,Math.min(W-padR-lblW,x-lblW/2)),H-5);
     }
   }
   if(f0>0&&viewBw>0){
@@ -730,7 +804,8 @@ function drawFft(hoverPx=null){
       ctx.strokeStyle='#fbbf24';ctx.lineWidth=1.5;ctx.setLineDash([5,3]);
       ctx.beginPath();ctx.moveTo(xt,padT);ctx.lineTo(xt,padT+ph);ctx.stroke();
       ctx.setLineDash([]);
-      ctx.fillStyle='#fbbf24';ctx.fillText('Nominal '+fmtMhz(f0),Math.min(W-120,xt+4),padT+12);
+      const nLbl=W<420?fmtMhz(f0):('Nominal '+fmtMhz(f0));
+      ctx.fillStyle='#fbbf24';ctx.fillText(nLbl,Math.max(padL+2,Math.min(W-padR-(W<420?54:112),xt+4)),padT+12);
     }
     const ot=state?.object_tracker||{};
     if(ot.sat_range_rate!=null&&((ot.sat_current_pos?.el||0)>0||(!ot.next_event_is_aos&&ot.next_los_time>(state.server_time||0)))){
@@ -738,7 +813,8 @@ function drawFft(hoverPx=null){
       if(xl>=padL&&xl<=W-padR){
         ctx.strokeStyle='#38d399';ctx.lineWidth=2;
         ctx.beginPath();ctx.moveTo(xl,padT);ctx.lineTo(xl,padT+ph);ctx.stroke();
-        ctx.fillStyle='#38d399';ctx.fillText('Doppler '+fmtMhz(fLive),Math.min(W-125,xl+4),padT+25);
+        const dLbl=W<420?('D '+fmtMhz(fLive)):('Doppler '+fmtMhz(fLive));
+        ctx.fillStyle='#38d399';ctx.fillText(dLbl,Math.max(padL+2,Math.min(W-padR-(W<420?66:118),xl+4)),padT+25);
       }
     }
   }
@@ -791,7 +867,7 @@ $('fft-cv').onmousemove=function(ev){
   const r=this.getBoundingClientRect();
   const px=ev.clientX-r.left, py=ev.clientY-r.top;
   drawFft({x:px,y:py});
-  const W=r.width,H=r.height,padL=46,padR=12,padT=14,padB=24,pw=W-padL-padR,ph=H-padT-padB;
+  const W=r.width,H=r.height,padL=W<440?40:46,padR=10,padT=12,padB=20,pw=W-padL-padR,ph=H-padT-padB;
   if(px<padL||px>W-padR||py<padT||py>padT+ph||lastFftMeta.bwHz<=0){hideTip();return;}
   const d=fftData||{};
   const sMin=Number.isFinite(d.scale_min)?d.scale_min:-120, sMax=Number.isFinite(d.scale_max)?d.scale_max:0;
@@ -806,7 +882,8 @@ $('fft-cv').onmousemove=function(ev){
   showTip(ev.clientX,ev.clientY,`Freq: ${(f/1e6).toFixed(5)} MHz${dfTxt}\nCursor: ${curDb.toFixed(1)} dB${binTxt}`);
 };
 $('fft-cv').onmouseleave=function(){hideTip();drawFft(null);};
-
+)SD_HTML_SCRIPT2")
+                + std::string(R"SD_HTML_SCRIPT3(
 function renderTimeline(){
   const svg=$('tl-svg');if(!svg||!state)return;
   const sch=state.schedule||{}, passes=sch.passes||[], tracked=sch.tracked||[];
@@ -945,13 +1022,34 @@ async function pollFft(){
     drawFft(null);
   }catch(_){}
 }
-window.addEventListener('resize',()=>drawFft(null));
+let wakeLock=null;
+async function reqWakeLock(){
+  try{if('wakeLock' in navigator&&!wakeLock)wakeLock=await navigator.wakeLock.request('screen');}catch(_){}
+}
+async function relWakeLock(){
+  try{if(wakeLock){await wakeLock.release();wakeLock=null;}}catch(_){}
+}
+function setTrackMode(on){
+  const active=Boolean(on);
+  document.body.classList.toggle('track-mode',active);
+  const tb=$('track-toggle');
+  if(tb){tb.classList.toggle('on',active);tb.textContent=active?'Exit':'Track';}
+  if(active)reqWakeLock();else relWakeLock();
+  requestAnimationFrame(()=>drawFft(null));
+}
+if($('track-toggle'))$('track-toggle').onclick=()=>setTrackMode(!document.body.classList.contains('track-mode'));
+if($('track-exit'))$('track-exit').onclick=()=>setTrackMode(false);
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.body.classList.contains('track-mode'))setTrackMode(false);});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&document.body.classList.contains('track-mode'))reqWakeLock();});
+if(typeof ResizeObserver==='function'&&$('fft-cv')){new ResizeObserver(()=>drawFft(null)).observe($('fft-cv'));}
+window.addEventListener('resize',()=>{updateClock();drawFft(null);});
+if(location.search.includes('track=1')||location.hash==='#track')setTrackMode(true);
 pollApi();pollFft();
 setInterval(pollApi,1000);
 setInterval(pollFft,500);
 setInterval(updateClock,250);
 })();
-</script></body></html>)SD_HTML_SCRIPT2");
+</script></body></html>)SD_HTML_SCRIPT3");
             }
             else
             {
