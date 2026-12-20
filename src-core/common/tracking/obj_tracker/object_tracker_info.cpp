@@ -7,17 +7,41 @@ namespace satdump
 {
     nlohmann::json ObjectTracker::getStatus()
     {
+        std::lock_guard<std::mutex> lock(general_mutex);
         nlohmann::json v;
 
         std::string obj_name = "None";
+        int obj_norad = 0;
         if (tracking_mode == TRACKING_HORIZONS)
-            obj_name = horizonsoptions[current_horizons_id].second;
+        {
+            if (current_horizons_id >= 0 && current_horizons_id < (int)horizonsoptions.size())
+                obj_name = horizonsoptions[current_horizons_id].second;
+        }
         else if (tracking_mode == TRACKING_SATELLITE)
-            obj_name = satoptions[current_satellite_id];
+        {
+            if (current_satellite_norad > 0)
+            {
+                obj_norad = current_satellite_norad;
+                obj_name = current_satellite_name;
+                if (obj_name.empty())
+                {
+                    auto tle = db_keplers->get_from_norad(current_satellite_norad);
+                    if (tle.has_value())
+                        obj_name = tle->name;
+                    else
+                        obj_name = "NORAD " + std::to_string(current_satellite_norad);
+                }
+            }
+            else
+            {
+                if (current_satellite_id >= 0 && current_satellite_id < (int)satoptions.size())
+                    obj_name = satoptions[current_satellite_id];
+                if (current_satellite_id >= 0 && current_satellite_id < (int)db_keplers->all_.size())
+                    obj_norad = db_keplers->all_[current_satellite_id].norad;
+            }
+        }
         v["object_name"] = obj_name;
-        v["object_norad"] = (tracking_mode == TRACKING_SATELLITE && current_satellite_id >= 0 && current_satellite_id < (int)db_keplers->all_.size())
-                                ? db_keplers->all_[current_satellite_id].norad
-                                : 0;
+        v["object_norad"] = obj_norad;
         v["sat_current_pos"] = sat_current_pos;
 
         if (tracking_mode == TRACKING_SATELLITE && satellite_object != nullptr)

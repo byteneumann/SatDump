@@ -11,7 +11,11 @@ namespace satdump
     {
         auto &tle_registry = db_keplers->all_;
         if (tle_registry.size() > 0)
+        {
             has_tle = true;
+            current_satellite_norad = tle_registry[0].norad;
+            current_satellite_name = tle_registry[0].name;
+        }
 
         for (auto &tle : tle_registry)
             satoptions.push_back(tle.name);
@@ -31,6 +35,38 @@ namespace satdump
                 satoptions.clear();
                 for (auto &tle : tle_registry)
                     satoptions.push_back(tle.name);
+
+                if (current_satellite_norad > 0)
+                {
+                    bool found = false;
+                    for (int i = 0; i < (int)tle_registry.size(); i++)
+                    {
+                        if (tle_registry[i].norad == current_satellite_norad)
+                        {
+                            current_satellite_id = i;
+                            current_satellite_name = tle_registry[i].name;
+                            found = true;
+                            break;
+                        }
+                    }
+                    if (!found)
+                    {
+                        if (current_satellite_id < 0 || current_satellite_id >= (int)tle_registry.size())
+                            current_satellite_id = 0;
+                        if (current_satellite_name.empty())
+                        {
+                            auto tle = db_keplers->get_from_norad(current_satellite_norad);
+                            if (tle.has_value())
+                                current_satellite_name = tle->name;
+                        }
+                    }
+                    if (tracking_mode == TRACKING_SATELLITE)
+                        backend_needs_update = true;
+                }
+                else if (current_satellite_id < 0 || current_satellite_id >= (int)tle_registry.size())
+                {
+                    current_satellite_id = 0;
+                }
 
                 general_mutex.unlock();
             });
@@ -91,13 +127,34 @@ namespace satdump
         else if (mode == TRACKING_SATELLITE)
         {
             auto &tle_registry = db_keplers->all_;
-            for (int i = 0; i < (int)satoptions.size(); i++)
+            if (satoptions.size() != tle_registry.size())
+            {
+                satoptions.clear();
+                for (auto &tle : tle_registry)
+                    satoptions.push_back(tle.name);
+            }
+            bool found = false;
+            for (int i = 0; i < (int)tle_registry.size(); i++)
             {
                 if (tle_registry[i].norad == objid)
                 {
                     tracking_mode = TRACKING_SATELLITE;
                     current_satellite_id = i;
+                    current_satellite_norad = objid;
+                    current_satellite_name = tle_registry[i].name;
+                    found = true;
                     break;
+                }
+            }
+            if (!found)
+            {
+                auto tle = db_keplers->get_from_norad(objid);
+                if (tle.has_value())
+                {
+                    tracking_mode = TRACKING_SATELLITE;
+                    current_satellite_id = -1;
+                    current_satellite_norad = objid;
+                    current_satellite_name = tle->name;
                 }
             }
         }

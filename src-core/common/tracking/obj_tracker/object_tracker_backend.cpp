@@ -72,13 +72,44 @@ namespace satdump
                 else if (tracking_mode == TRACKING_SATELLITE)
                 {
                     if (satellite_object != nullptr)
+                    {
                         predict_destroy_orbital_elements(satellite_object);
+                        satellite_object = nullptr;
+                    }
 
                     auto &reg = db_keplers->all_;
-                    auto &tle = reg[current_satellite_id];
+                    std::optional<TLE> resolved_tle;
+                    if (current_satellite_norad > 0)
+                    {
+                        for (int i = 0; i < (int)reg.size(); i++)
+                        {
+                            if (reg[i].norad == current_satellite_norad)
+                            {
+                                current_satellite_id = i;
+                                current_satellite_name = reg[i].name;
+                                resolved_tle = reg[i];
+                                break;
+                            }
+                        }
+                        if (!resolved_tle.has_value())
+                        {
+                            resolved_tle = db_keplers->get_from_norad(current_satellite_norad);
+                            if (resolved_tle.has_value())
+                                current_satellite_name = resolved_tle->name;
+                        }
+                    }
+                    else if (current_satellite_id >= 0 && current_satellite_id < (int)reg.size())
+                    {
+                        resolved_tle = reg[current_satellite_id];
+                        current_satellite_norad = resolved_tle->norad;
+                        current_satellite_name = resolved_tle->name;
+                    }
 
-                    satellite_object = predict_parse_tle(tle.line1.c_str(), tle.line2.c_str());
-                    updateNextPass(current_time);
+                    if (resolved_tle.has_value())
+                    {
+                        satellite_object = predict_parse_tle(resolved_tle->line1.c_str(), resolved_tle->line2.c_str());
+                        updateNextPass(current_time);
+                    }
                 }
 
                 backend_needs_update = false;

@@ -52,6 +52,8 @@ namespace satdump
     private: // Satellite Tracking (libpredict)
         std::vector<std::string> satoptions;
         int current_satellite_id = 0;
+        int current_satellite_norad = -1;
+        std::string current_satellite_name;
         std::string satellite_searchstr;
 
         predict_orbital_elements_t *satellite_object = nullptr;

@@ -252,6 +252,12 @@ namespace satdump
                         if (ImGui::Selectable(satoptions[i].c_str(), i == current_satellite_id))
                         {
                             current_satellite_id = i;
+                            auto &reg = db_keplers->all_;
+                            if (i >= 0 && i < (int)reg.size())
+                            {
+                                current_satellite_norad = reg[i].norad;
+                                current_satellite_name = reg[i].name;
+                            }
                             update_global = true;
                         }
                     }
