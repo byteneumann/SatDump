@@ -40,6 +40,7 @@ namespace satdump
     struct TrackedObject
     {
         int norad = -1;
+        std::string name;
         float min_elevation = 0;
 
         // Config
@@ -58,6 +59,8 @@ namespace satdump
     inline void to_json(nlohmann::ordered_json &j, const TrackedObject &v)
     {
         j["norad"] = v.norad;
+        if (!v.name.empty())
+            j["name"] = v.name;
         if (v.min_elevation > 0)
             j["min_elevation"] = v.min_elevation;
         for (int i = 0; i < (int)v.downlinks.size(); i++)
@@ -101,6 +104,8 @@ namespace satdump
     inline void from_json(const nlohmann::ordered_json &j, TrackedObject &v)
     {
         v.norad = j["norad"];
+        if (j.contains("name") && j["name"].is_string())
+            v.name = j["name"].get<std::string>();
         if (j.contains("min_elevation"))
             v.min_elevation = j["min_elevation"];
         if (j.contains("frequency"))
@@ -113,7 +118,11 @@ namespace satdump
             if (j.contains("pipeline_name"))
                 v.downlinks[0].pipeline_selector->select_pipeline(j["pipeline_name"].get<std::string>());
             if (j.contains("pipeline_params"))
+            {
                 v.downlinks[0].pipeline_selector->setParameters(j["pipeline_params"]);
+                if (v.name.empty() && j["pipeline_params"].contains("satellite_name") && j["pipeline_params"]["satellite_name"].is_string())
+                    v.name = j["pipeline_params"]["satellite_name"].get<std::string>();
+            }
         }
         else if (j.contains("downlinks"))
         {
@@ -130,7 +139,11 @@ namespace satdump
                     if (j["downlinks"][i].contains("pipeline_name"))
                         v.downlinks[i].pipeline_selector->select_pipeline(j["downlinks"][i]["pipeline_name"].get<std::string>());
                     if (j["downlinks"][i].contains("pipeline_params"))
+                    {
                         v.downlinks[i].pipeline_selector->setParameters(j["downlinks"][i]["pipeline_params"]);
+                        if (v.name.empty() && j["downlinks"][i]["pipeline_params"].contains("satellite_name") && j["downlinks"][i]["pipeline_params"]["satellite_name"].is_string())
+                            v.name = j["downlinks"][i]["pipeline_params"]["satellite_name"].get<std::string>();
+                    }
                     if (j["downlinks"][i].contains("baseband_format"))
                         v.downlinks[i].baseband_format = j["downlinks"][i]["baseband_format"].get<std::string>();
                     if (j["downlinks"][i].contains("baseband_decimation"))
@@ -193,6 +206,7 @@ namespace satdump
 
         void processAutotrack(double curr_time);
         void updateAutotrackPasses(double curr_time);
+        std::string getObjectName(int norad) const;
 
         bool autotrack_pass_has_started = false;
 

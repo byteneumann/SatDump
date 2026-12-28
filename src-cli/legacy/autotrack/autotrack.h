@@ -63,6 +63,11 @@ private: // Device and start-of-chain management
 private:
     float fft_min = -150, fft_max = 150;
     int fft_size = 8192, fft_rate = 30;
+    float fft_avgn = 10.0f;
+    int active_fft_size = 8192, active_fft_rate = 30;
+    float active_fft_avgn = 10.0f;
+    std::mutex fft_cfg_mtx;
+    void update_fft_for_span(double span_hz);
     std::unique_ptr<dsp::FFTPanBlock> fft;
     std::unique_ptr<satdump::widgets::FFTPlot> fft_plot;
 

@@ -50,9 +50,10 @@ namespace dsp
         fft_input_buffer = create_volk_buffer<complex_t>(fft_size);
         fft_output_buffer = create_volk_buffer<float>(fft_size);
 
-        reshape_buffer_size = std::max<int>(STREAM_BUFFER_SIZE, rbuffer_rate * 10);
+        reshape_buffer_size = std::max<int>(STREAM_BUFFER_SIZE, rbuffer_rate * 3);
         fft_reshape_buffer = create_volk_buffer<complex_t>(reshape_buffer_size);
         in_reshape_buffer = 0;
+        needs_reset = true;
 
         fft_mutex.unlock();
     }
@@ -105,8 +106,17 @@ namespace dsp
                     avg_num = 1;
                 float avg_rate = 1.0 / avg_num;
 
-                for (int i = 0; i < fft_size; i++)
-                    output_stream->writeBuf[i] = output_stream->writeBuf[i] * (1.0f - avg_rate) + fft_output_buffer[i] * avg_rate;
+                if (needs_reset)
+                {
+                    for (int i = 0; i < fft_size; i++)
+                        output_stream->writeBuf[i] = fft_output_buffer[i];
+                    needs_reset = false;
+                }
+                else
+                {
+                    for (int i = 0; i < fft_size; i++)
+                        output_stream->writeBuf[i] = output_stream->writeBuf[i] * (1.0f - avg_rate) + fft_output_buffer[i] * avg_rate;
+                }
 
                 on_fft(output_stream->writeBuf);
             }

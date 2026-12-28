@@ -1,11 +1,15 @@
 #include "kepler_handler.h"
 #include "core/config.h"
+#include "core/resources.h"
 #include "db/db_handler.h"
+#include "init.h"
 #include "logger.h"
 #include "nlohmann/json_utils.h"
 #include "utils/format.h"
 #include "utils/string.h"
 #include "utils/time.h"
+#include <filesystem>
+#include <fstream>
 #include <string>
 
 namespace satdump
@@ -38,7 +42,64 @@ namespace satdump
         // Start auto-update (or update now?)
         autoUpdateKeplers();
 
+        loadNameOverrides();
         all_ = get_all_tles();
+    }
+
+    void KeplerDBHandler::loadNameOverrides()
+    {
+        name_overrides.clear();
+        auto load_file = [this](const std::string &path)
+        {
+            try
+            {
+                std::ifstream ifs(path);
+                if (!ifs.is_open())
+                    return;
+                nlohmann::json j = nlohmann::json::parse(ifs);
+                if (!j.is_object())
+                    return;
+                for (auto it = j.begin(); it != j.end(); ++it)
+                {
+                    if (!it.key().empty() && it.key()[0] == '_')
+                        continue;
+                    if (!it.value().is_string())
+                        continue;
+                    try
+                    {
+                        int norad = std::stoi(it.key());
+                        std::string nm = it.value().get<std::string>();
+                        if (norad > 0 && !nm.empty())
+                            name_overrides[norad] = nm;
+                    }
+                    catch (const std::exception &)
+                    {
+                    }
+                }
+            }
+            catch (const std::exception &e)
+            {
+                logger->warn("Failed to load satellite name overrides from %s: %s", path.c_str(), e.what());
+            }
+        };
+
+        if (resources::resourceExists("sat_names.json"))
+            load_file(resources::getResourcePath("sat_names.json"));
+        if (!satdump::user_path.empty())
+        {
+            std::string user_file = satdump::user_path + "/sat_names.json";
+            if (std::filesystem::exists(user_file))
+                load_file(user_file);
+        }
+        logger->info("Loaded %d satellite name overrides", (int)name_overrides.size());
+    }
+
+    std::string KeplerDBHandler::getFriendlyName(int norad, const std::string &fallback) const
+    {
+        auto it = name_overrides.find(norad);
+        if (it != name_overrides.end() && !it->second.empty())
+            return it->second;
+        return fallback;
     }
 
     void KeplerDBHandler::autoUpdateKeplers()
@@ -230,6 +291,7 @@ namespace satdump
             kep.satellite_number = sqlite3_column_int(res, 0);
             kep.element_number = sqlite3_column_int(res, 1);
             kep.name = (char *)sqlite3_column_text(res, 2);
+            kep.name = getFriendlyName(kep.satellite_number, kep.name);
             kep.designator = (char *)sqlite3_column_text(res, 3);
             kep.epoch = sqlite3_column_double(res, 4);
             kep.inclination = sqlite3_column_double(res, 5);
@@ -273,6 +335,7 @@ namespace satdump
                 kep.satellite_number = sqlite3_column_int(res, 0);
                 kep.element_number = sqlite3_column_int(res, 1);
                 kep.name = (char *)sqlite3_column_text(res, 2);
+                kep.name = getFriendlyName(kep.satellite_number, kep.name);
                 kep.designator = (char *)sqlite3_column_text(res, 3);
                 kep.epoch = sqlite3_column_double(res, 4);
                 kep.inclination = sqlite3_column_double(res, 5);

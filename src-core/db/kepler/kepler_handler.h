@@ -4,6 +4,7 @@
 #include "core/exception.h"
 #include "db/db_handler.h"
 #include <mutex>
+#include <unordered_map>
 #include <vector>
 
 namespace satdump
@@ -54,6 +55,12 @@ namespace satdump
 
         void autoUpdateKeplers();
         void updateKeplerDatabase();
+
+        std::string getFriendlyName(int norad, const std::string &fallback) const;
+
+    private:
+        std::unordered_map<int, std::string> name_overrides;
+        void loadNameOverrides();
 
     public: // Legacy
         std::optional<TLE> get_from_norad(int norad)

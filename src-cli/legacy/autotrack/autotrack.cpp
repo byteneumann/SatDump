@@ -99,13 +99,21 @@ AutoTrackApp::AutoTrackApp(nlohmann::json settings, nlohmann::json parameters, s
         if (parameters.contains("fft_max"))
             fft_max = parameters["fft_max"].get<int>();
 
+        if (parameters.contains("fft_avgn"))
+            fft_avgn = parameters["fft_avgn"].get<float>();
+
+        active_fft_size = fft_size;
+        active_fft_rate = fft_rate;
+        active_fft_avgn = fft_avgn;
+
         splitter->add_output("fft");
         fft = std::make_unique<dsp::FFTPanBlock>(splitter->get_output("fft"));
-        fft->set_fft_settings(fft_size, samplerate, fft_rate);
-        if (parameters.contains("fft_avgn"))
-            fft->avg_num = parameters["fft_avgn"].get<float>();
+        fft->set_fft_settings(active_fft_size, samplerate, active_fft_rate);
+        fft->avg_num = active_fft_avgn;
 
-        fft_plot = std::make_unique<satdump::widgets::FFTPlot>(fft->output_stream->writeBuf, fft_size, fft_min, fft_max, 40);
+        fft_plot = std::make_unique<satdump::widgets::FFTPlot>(fft->output_stream->writeBuf, active_fft_size, fft_min, fft_max, 40);
+        fft_plot->bandwidth = samplerate;
+        fft_plot->frequency = initial_frequency;
         logger->critical("FFT GOOD!");
         fft->start();
     }
@@ -235,19 +243,79 @@ retry_vfo:
         udp_sink->stop();
 }
 
+void AutoTrackApp::update_fft_for_span(double span_hz)
+{
+    std::lock_guard<std::mutex> lock(fft_cfg_mtx);
+    if (!fft || !fft_plot)
+        return;
+
+    uint64_t sr = source_ptr ? source_ptr->get_samplerate() : current_samplerate;
+    if (sr == 0 && d_parameters.contains("samplerate"))
+        sr = d_parameters["samplerate"].get<uint64_t>();
+    if (sr == 0)
+        return;
+
+    int max_allowed = std::min(65536, dsp::STREAM_BUFFER_SIZE);
+    int target_size = fft_size;
+    int target_rate = fft_rate;
+    float target_avgn = fft_avgn;
+
+    if (span_hz > 0.0 && span_hz <= 45000.0)
+    {
+        target_size = std::min(max_allowed, std::max(fft_size, 65536));
+        target_rate = std::min(fft_rate, 6);
+        target_avgn = std::min(fft_avgn, 3.0f);
+    }
+    else if (span_hz > 0.0 && span_hz <= 100000.0)
+    {
+        target_size = std::min(max_allowed, std::max(fft_size, 32768));
+        target_rate = std::min(fft_rate, 8);
+        target_avgn = std::min(fft_avgn, 4.0f);
+    }
+    else if (span_hz > 0.0 && span_hz < 400000.0)
+    {
+        target_size = std::min(max_allowed, std::max(fft_size, 16384));
+        target_rate = std::min(fft_rate, 12);
+        target_avgn = std::min(fft_avgn, 6.0f);
+    }
+
+    int max_unpadded_rate = std::max(2, (int)(sr / (uint64_t)target_size));
+    target_rate = std::max(1, std::min(target_rate, max_unpadded_rate));
+    target_avgn = std::max(1.0f, target_avgn);
+
+    if (target_size != active_fft_size || target_rate != active_fft_rate || std::fabs(target_avgn - active_fft_avgn) > 0.01f)
+    {
+        if (target_size < active_fft_size)
+        {
+            fft_plot->set_size(target_size);
+            fft->set_fft_settings(target_size, sr, target_rate);
+        }
+        else
+        {
+            fft->set_fft_settings(target_size, sr, target_rate);
+            fft_plot->set_size(target_size);
+        }
+        fft->avg_num = target_avgn;
+        active_fft_size = target_size;
+        active_fft_rate = target_rate;
+        active_fft_avgn = target_avgn;
+        logger->debug("Adaptive FFT: size=%d rate=%d avg=%.1f (span=%.0f Hz)", target_size, target_rate, target_avgn, span_hz);
+    }
+}
+
 void AutoTrackApp::setup_schedular_callbacks()
 {
     auto_scheduler.eng_callback = [this](satdump::AutoTrackCfg autotrack_cfg, satdump::SatellitePass, satdump::TrackedObject obj)
     {
         // logger->critical(obj.norad);
         object_tracker.setMinElevation(std::max(autotrack_cfg.autotrack_min_elevation, obj.min_elevation));
-        object_tracker.setObject(object_tracker.TRACKING_SATELLITE, obj.norad);
+        object_tracker.setObject(object_tracker.TRACKING_SATELLITE, obj.norad, obj.name);
     };
 
     auto_scheduler.aos_callback = [this](satdump::AutoTrackCfg autotrack_cfg, satdump::SatellitePass, satdump::TrackedObject obj)
     {
         object_tracker.setMinElevation(std::max(autotrack_cfg.autotrack_min_elevation, obj.min_elevation));
-        object_tracker.setObject(object_tracker.TRACKING_SATELLITE, obj.norad);
+        object_tracker.setObject(object_tracker.TRACKING_SATELLITE, obj.norad, obj.name);
 
         if (autotrack_cfg.multi_mode || obj.downlinks.size() > 1)
         {
@@ -260,9 +328,12 @@ void AutoTrackApp::setup_schedular_callbacks()
                 if (dl.live)
                 {
                     std::string id = std::to_string(obj.norad) + "_" + std::to_string(dl.frequency) + "_live";
-                    std::string name = std::to_string(obj.norad);
-                    if (satdump::db_keplers->get_from_norad(obj.norad).has_value())
-                        name = satdump::db_keplers->get_from_norad(obj.norad)->name;
+                    std::string name = obj.name;
+                    if (name.empty())
+                    {
+                        auto tle = satdump::db_keplers->get_from_norad(obj.norad);
+                        name = tle.has_value() ? tle->name : std::to_string(obj.norad);
+                    }
                     name += " - " + format_notated(dl.frequency, "Hz");
                     add_vfo_live(id, name, dl.frequency, dl.pipeline_selector->selected_pipeline, dl.pipeline_selector->getParameters(), obj.norad);
                 }
@@ -270,9 +341,12 @@ void AutoTrackApp::setup_schedular_callbacks()
                 if (dl.record)
                 {
                     std::string id = std::to_string(obj.norad) + "_" + std::to_string(dl.frequency) + "_record";
-                    std::string name = std::to_string(obj.norad);
-                    if (satdump::db_keplers->get_from_norad(obj.norad).has_value())
-                        name = satdump::db_keplers->get_from_norad(obj.norad)->name;
+                    std::string name = obj.name;
+                    if (name.empty())
+                    {
+                        auto tle = satdump::db_keplers->get_from_norad(obj.norad);
+                        name = tle.has_value() ? tle->name : std::to_string(obj.norad);
+                    }
                     name += " - " + format_notated(dl.frequency, "Hz");
                     add_vfo_reco(id, name, dl.frequency, dl.baseband_format, dl.baseband_decimation);
                 }

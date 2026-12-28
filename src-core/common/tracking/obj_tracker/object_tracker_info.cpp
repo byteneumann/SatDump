@@ -22,7 +22,7 @@ namespace satdump
             if (current_satellite_norad > 0)
             {
                 obj_norad = current_satellite_norad;
-                obj_name = current_satellite_name;
+                obj_name = !custom_satellite_name.empty() ? custom_satellite_name : current_satellite_name;
                 if (obj_name.empty())
                 {
                     auto tle = db_keplers->get_from_norad(current_satellite_norad);
@@ -34,7 +34,9 @@ namespace satdump
             }
             else
             {
-                if (current_satellite_id >= 0 && current_satellite_id < (int)satoptions.size())
+                if (!custom_satellite_name.empty())
+                    obj_name = custom_satellite_name;
+                else if (current_satellite_id >= 0 && current_satellite_id < (int)satoptions.size())
                     obj_name = satoptions[current_satellite_id];
                 if (current_satellite_id >= 0 && current_satellite_id < (int)db_keplers->all_.size())
                     obj_norad = db_keplers->all_[current_satellite_id].norad;

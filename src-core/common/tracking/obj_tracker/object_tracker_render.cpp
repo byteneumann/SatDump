@@ -147,7 +147,14 @@ namespace satdump
             if (tracking_mode == TRACKING_HORIZONS)
                 obj_name = horizonsoptions[current_horizons_id].second;
             else if (tracking_mode == TRACKING_SATELLITE)
-                obj_name = satoptions[current_satellite_id];
+            {
+                if (!custom_satellite_name.empty())
+                    obj_name = custom_satellite_name;
+                else if (current_satellite_id >= 0 && current_satellite_id < (int)satoptions.size())
+                    obj_name = satoptions[current_satellite_id];
+                else
+                    obj_name = current_satellite_name;
+            }
             ImVec2 size = ImGui::CalcTextSize(obj_name.c_str());
             draw_list->AddRectFilled(curs, ImVec2(curs.x + size.x + 2 * style.FramePadding.x, curs.y + size.y), style::theme.overlay_bg);
             ImGui::TextColored(style::theme.green, "%s", obj_name.c_str());
@@ -252,6 +259,7 @@ namespace satdump
                         if (ImGui::Selectable(satoptions[i].c_str(), i == current_satellite_id))
                         {
                             current_satellite_id = i;
+                            custom_satellite_name.clear();
                             auto &reg = db_keplers->all_;
                             if (i >= 0 && i < (int)reg.size())
                             {

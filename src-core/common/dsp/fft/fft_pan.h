@@ -32,6 +32,7 @@ namespace dsp
         int rbuffer_skip = 0;
 
         int reshape_buffer_size = 0;
+        bool needs_reset = true;
 
     public:
         FFTPanBlock(std::shared_ptr<dsp::stream<complex_t>> input);

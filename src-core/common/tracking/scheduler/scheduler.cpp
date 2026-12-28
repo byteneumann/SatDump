@@ -178,7 +178,7 @@ namespace satdump
             else
 #endif
             {
-                auto passes = getPassesForSatellite(obj.norad, curr_time, 24 * 3600, qth_lon, qth_lat, qth_alt);
+                auto passes = getPassesForSatellite(obj.norad, curr_time, 48 * 3600, qth_lon, qth_lat, qth_alt);
                 for (auto &pass : passes)
                     if (pass.max_elevation >= obj.min_elevation)
                         upcoming_satellite_passes_all.push_back(pass);
@@ -286,6 +286,15 @@ namespace satdump
         upcoming_satellite_passes_mtx.unlock();
     }
 
+    std::string AutoTrackScheduler::getObjectName(int norad) const
+    {
+        for (const auto &obj : enabled_satellites)
+            if (obj.norad == norad && !obj.name.empty())
+                return obj.name;
+        auto tle = db_keplers->get_from_norad(norad);
+        return tle.has_value() ? tle->name : ("NORAD " + std::to_string(norad));
+    }
+
     nlohmann::json AutoTrackScheduler::getScheduleData(double curr_time)
     {
         nlohmann::json v;
@@ -295,12 +304,6 @@ namespace satdump
         v["multi_mode"] = autotrack_cfg.multi_mode;
         v["min_elevation"] = autotrack_cfg.autotrack_min_elevation;
         v["use_localtime"] = autotrack_cfg.use_localtime;
-
-        auto name_for_norad = [](int norad) -> std::string
-        {
-            auto tle = db_keplers->get_from_norad(norad);
-            return tle.has_value() ? tle->name : ("NORAD " + std::to_string(norad));
-        };
 
         nlohmann::json tracked_arr = nlohmann::json::array();
         for (const auto &obj : enabled_satellites)
@@ -317,7 +320,7 @@ namespace satdump
             }
             tracked_arr.push_back({
                 {"norad", obj.norad},
-                {"name", name_for_norad(obj.norad)},
+                {"name", getObjectName(obj.norad)},
                 {"min_elevation", obj.min_elevation},
                 {"downlinks", dls},
             });
@@ -357,7 +360,7 @@ namespace satdump
             bool active = (!is_past && curr_time >= p.aos_time && curr_time <= p.los_time);
             return {
                 {"norad", p.norad},
-                {"name", name_for_norad(p.norad)},
+                {"name", getObjectName(p.norad)},
                 {"aos_time", p.aos_time},
                 {"los_time", p.los_time},
                 {"duration", std::max(0.0, p.los_time - p.aos_time)},
@@ -371,7 +374,7 @@ namespace satdump
         };
 
         nlohmann::json passes_arr = nlohmann::json::array();
-        int limit = std::min((int)upcoming_satellite_passes_all.size(), 60);
+        int limit = std::min((int)upcoming_satellite_passes_all.size(), 160);
         for (int i = 0; i < limit; i++)
             passes_arr.push_back(serialize_pass(upcoming_satellite_passes_all[i], false));
         v["passes"] = passes_arr;

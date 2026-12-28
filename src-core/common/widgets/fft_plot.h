@@ -33,7 +33,7 @@ namespace satdump
 
             void draw(ImVec2 size);
             image::Image drawImg(int size_x, int size_y);
-            nlohmann::json getData(int max_bins = 512);
+            nlohmann::json getData(int max_bins = 512, double req_center_hz = 0, double req_span_hz = 0);
 
             void set_size(int size)
             {

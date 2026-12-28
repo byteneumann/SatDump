@@ -250,13 +250,14 @@ namespace satdump
             return img;
         }
 
-        nlohmann::json FFTPlot::getData(int max_bins)
+        nlohmann::json FFTPlot::getData(int max_bins, double req_center_hz, double req_span_hz)
         {
             nlohmann::json v;
             work_mutex.lock();
             v["center_hz"] = frequency;
             v["actual_sdr_hz"] = actual_sdr_freq;
             v["bandwidth_hz"] = bandwidth;
+            v["fft_size"] = values_size;
             v["scale_min"] = scale_min;
             v["scale_max"] = scale_max;
 
@@ -265,19 +266,40 @@ namespace satdump
                 vfo_arr.push_back({{"name", vfo.first}, {"freq_hz", vfo.second}});
             v["vfos"] = vfo_arr;
 
-            nlohmann::json bins = nlohmann::json::array();
-            if (values != nullptr && values_size > 0)
+            double f_start = frequency - bandwidth / 2.0;
+            double f_end = frequency + bandwidth / 2.0;
+            int bin_start = 0;
+            int bin_end = values_size;
+            if (req_span_hz > 0.0 && bandwidth > 0.0 && frequency > 0.0 && values_size > 0)
             {
-                int n_bins = std::min(values_size, std::max(64, max_bins));
-                double step = (double)values_size / (double)n_bins;
+                double c = (req_center_hz > 0.0) ? req_center_hz : frequency;
+                double win_start = std::max(f_start, c - req_span_hz / 2.0);
+                double win_end = std::min(f_end, c + req_span_hz / 2.0);
+                if (win_end > win_start)
+                {
+                    bin_start = std::clamp((int)std::floor(((win_start - f_start) / bandwidth) * values_size), 0, values_size - 1);
+                    bin_end = std::clamp((int)std::ceil(((win_end - f_start) / bandwidth) * values_size), bin_start + 1, values_size);
+                }
+            }
+            double view_start_hz = (bandwidth > 0.0 && values_size > 0) ? (f_start + ((double)bin_start / (double)values_size) * bandwidth) : f_start;
+            double view_end_hz = (bandwidth > 0.0 && values_size > 0) ? (f_start + ((double)bin_end / (double)values_size) * bandwidth) : f_end;
+            v["view_start_hz"] = view_start_hz;
+            v["view_end_hz"] = view_end_hz;
+
+            nlohmann::json bins = nlohmann::json::array();
+            if (values != nullptr && values_size > 0 && bin_end > bin_start)
+            {
+                int slice_len = bin_end - bin_start;
+                int n_bins = std::min(slice_len, std::max(64, max_bins));
+                double step = (double)slice_len / (double)n_bins;
                 for (int i = 0; i < n_bins; i++)
                 {
-                    int start = (int)floor(i * step);
-                    int stop = (int)floor((i + 1) * step);
+                    int start = bin_start + (int)floor(i * step);
+                    int stop = bin_start + (int)floor((i + 1) * step);
                     if (stop <= start)
                         stop = start + 1;
-                    if (stop > values_size)
-                        stop = values_size;
+                    if (stop > bin_end)
+                        stop = bin_end;
                     float mx = scale_min;
                     bool any = false;
                     for (int k = start; k < stop; k++)

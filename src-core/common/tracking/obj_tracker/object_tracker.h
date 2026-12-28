@@ -54,6 +54,7 @@ namespace satdump
         int current_satellite_id = 0;
         int current_satellite_norad = -1;
         std::string current_satellite_name;
+        std::string custom_satellite_name;
         std::string satellite_searchstr;
 
         predict_orbital_elements_t *satellite_object = nullptr;
@@ -173,7 +174,7 @@ namespace satdump
         image::Image getPolarPlotImg(int size = 256);
 
         void setQTH(double qth_lon, double qth_lat, double qth_alt);
-        void setObject(TrackingMode mode, int objid);
+        void setObject(TrackingMode mode, int objid, const std::string &display_name = "");
         void setMinElevation(float min_el);
         float getMinElevation() const { return min_elevation; }
         void setRotator(std::shared_ptr<rotator::RotatorHandler> rot);

@@ -168,19 +168,23 @@ namespace satdump
                         if (cpass_xs >= d_pplot_size)
                             continue;
 
-                        std::string name = "NORAD " + norad;
+                        std::string name = enabled_satellites[i].name;
+                        if (name.empty())
+                        {
+                            name = "NORAD " + std::to_string(norad);
 #if 0
-                        std::optional<TLE> this_tle = db_keplers->get_from_norad(norad);
-                        if (this_tle.has_value())
-                            name = this_tle->name;
+                            std::optional<TLE> this_tle = db_keplers->get_from_norad(norad);
+                            if (this_tle.has_value())
+                                name = this_tle->name;
 #else
-                        for (auto &n : tle_registry)
-                            if (n.norad == norad)
-                            {
-                                name = n.name;
-                                break;
-                            }
+                            for (auto &n : tle_registry)
+                                if (n.norad == norad)
+                                {
+                                    name = n.name;
+                                    break;
+                                }
 #endif
+                        }
 
                         if (cpass_xs < 0)
                             cpass_xs = 0;
@@ -265,7 +269,7 @@ namespace satdump
                     }
 #endif
 
-                std::string object_name = (thisTLE.has_value() ? thisTLE->name : "NORAD #" + std::to_string(cpass.norad));
+                std::string object_name = !cpass.name.empty() ? cpass.name : (thisTLE.has_value() ? thisTLE->name : "NORAD #" + std::to_string(cpass.norad));
                 for (auto &downlink : cpass.downlinks)
                 {
                     std::string idpart = std::to_string(cpass.norad) + "_" + std::to_string((size_t)&downlink);
@@ -453,7 +457,7 @@ namespace satdump
                         if (cpass_xs >= d_pplot_size)
                             continue;
 
-                        std::string name = db_keplers->get_from_norad(norad)->name;
+                        std::string name = getObjectName(norad);
 
                         if (cpass_xs < 0)
                             cpass_xs = 0;

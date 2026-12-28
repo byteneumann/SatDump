@@ -25,7 +25,10 @@ void AutoTrackApp::start_device()
 
         if (d_parameters.contains("fft_enable") && d_parameters["fft_enable"])
         {
-            fft->set_fft_settings(fft_size, get_samplerate(), fft_rate);
+            std::lock_guard<std::mutex> lock(fft_cfg_mtx);
+            fft->set_fft_settings(active_fft_size, get_samplerate(), active_fft_rate);
+            fft->avg_num = active_fft_avgn;
+            fft_plot->set_size(active_fft_size);
             // waterfall_plot->set_rate(fft_rate, waterfall_rate);
             fft_plot->bandwidth = get_samplerate();
         }

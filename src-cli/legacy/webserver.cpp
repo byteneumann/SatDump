@@ -30,7 +30,7 @@ namespace webserver
     std::function<std::vector<uint8_t>()> handle_callback_fft = []() -> std::vector<uint8_t>
     { return {}; };
 
-    std::function<std::string()> handle_callback_fft_json = []() -> std::string
+    std::function<std::string(std::string)> handle_callback_fft_json = [](std::string) -> std::string
     { return "{}"; };
 
     std::function<std::vector<uint8_t>()> handle_callback_schedule = []() -> std::vector<uint8_t>
@@ -111,7 +111,8 @@ namespace webserver
     {
         request_mutex.lock();
 
-        std::string jsonstr = handle_callback_fft_json();
+        std::string uri = nng_http_req_get_uri((nng_http_req *)nng_aio_get_input(aio, 0));
+        std::string jsonstr = handle_callback_fft_json(uri);
 
         nng_http_res *res;
         nng_http_res_alloc(&res);

@@ -27,6 +27,44 @@ namespace
         out += std::to_string(s) + "s";
         return out;
     }
+
+    bool parse_query_double(const std::string &uri, const std::string &key, double &out)
+    {
+        auto qpos = uri.find('?');
+        if (qpos == std::string::npos)
+            return false;
+        std::string q = uri.substr(qpos + 1);
+        std::string prefix = key + "=";
+        size_t pos = 0;
+        while (pos < q.size())
+        {
+            size_t amp = q.find('&', pos);
+            std::string pair = (amp == std::string::npos) ? q.substr(pos) : q.substr(pos, amp - pos);
+            if (pair.rfind(prefix, 0) == 0)
+            {
+                std::string val = pair.substr(prefix.size());
+                try
+                {
+                    size_t idx = 0;
+                    double d = std::stod(val, &idx);
+                    if (idx > 0 && std::isfinite(d))
+                    {
+                        out = d;
+                        return true;
+                    }
+                }
+                catch (const std::exception &)
+                {
+                    return false;
+                }
+                return false;
+            }
+            if (amp == std::string::npos)
+                break;
+            pos = amp + 1;
+        }
+        return false;
+    }
 }
 
 void AutoTrackApp::setup_webserver()
@@ -88,7 +126,7 @@ void AutoTrackApp::setup_webserver()
                 p["recording"]["written_raw_size"] = file_sink->get_written_raw();
             }
 
-            return p.dump(4);
+            return p.dump();
         };
 
         webserver::add_polarplot_handler = true;
@@ -116,7 +154,7 @@ void AutoTrackApp::setup_webserver()
                 return vec;
             };
 
-            webserver::handle_callback_fft_json = [this]() -> std::string
+            webserver::handle_callback_fft_json = [this](std::string uri) -> std::string
             {
                 if (!web_fft_is_enabled)
                 {
@@ -125,7 +163,13 @@ void AutoTrackApp::setup_webserver()
                     logger->trace("Enabling FFT");
                 }
                 web_last_fft_access = time(nullptr);
-                nlohmann::json d = fft_plot ? fft_plot->getData(512) : nlohmann::json::object();
+                double req_center = 0.0;
+                double req_span = 0.0;
+                parse_query_double(uri, "center", req_center);
+                if (parse_query_double(uri, "span", req_span) && req_span < 0.0)
+                    req_span = 0.0;
+                update_fft_for_span(req_span);
+                nlohmann::json d = fft_plot ? fft_plot->getData(512, req_center, req_span) : nlohmann::json::object();
                 if ((!d.contains("center_hz") || d["center_hz"].get<double>() == 0) && source_ptr)
                     d["center_hz"] = (double)frequency_hz;
                 if ((!d.contains("bandwidth_hz") || d["bandwidth_hz"].get<double>() == 0) && source_ptr)
@@ -260,7 +304,7 @@ header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-betw
 .tz{display:inline-block;padding:0 4px;margin-left:4px;font-size:.68rem;font-weight:700;border-radius:3px;background:var(--panel2);border:1px solid var(--line);color:var(--dim);vertical-align:middle}
 .polar-wrap{position:relative;width:100%;max-width:340px;margin:0 auto;aspect-ratio:1/1}
 .polar-wrap svg{width:100%;height:100%;display:block;cursor:crosshair;user-select:none}
-.fft-wrap{position:relative;width:100%;flex:1 1 auto;min-height:310px}
+.fft-wrap{position:relative;width:100%;flex:1 1 auto;min-height:390px}
 .fft-wrap canvas{position:absolute;inset:0;width:100%;height:100%;display:block;border-radius:6px;background:#090c11;border:1px solid var(--line);cursor:crosshair}
 body.track-mode{height:100vh;height:100dvh;overflow:hidden}
 body.track-mode .wrap{max-width:none;height:100%;padding:4px 6px;display:flex;flex-direction:column;overflow:hidden}
@@ -368,10 +412,17 @@ tr.pass-row.hl{opacity:1;background:rgba(76,201,240,.18);box-shadow:inset 3px 0 
     <div class="ch">
       <h2>RF Spectrum (FFT)</h2>
       <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-        <div class="btn-grp">
+        <div class="btn-grp" title="Frequency span">
           <button type="button" class="btn on" data-span="0">Full</button>
           <button type="button" class="btn" data-span="200000">&plusmn;100<span class="hide-sm"> </span>k<span class="hide-sm">Hz</span></button>
           <button type="button" class="btn" data-span="50000">&plusmn;25<span class="hide-sm"> </span>k<span class="hide-sm">Hz</span></button>
+          <button type="button" class="btn" data-span="doppler" id="span-doppler" title="Zoom to 2x expected pass Doppler shift">Doppler</button>
+        </div>
+        <div class="btn-grp" title="Compressed waterfall window">
+          <button type="button" class="btn" data-wf="0">WF Off</button>
+          <button type="button" class="btn" data-wf="120">2m</button>
+          <button type="button" class="btn on" data-wf="300">5m</button>
+          <button type="button" class="btn" data-wf="900">15m</button>
         </div>
         <button type="button" class="btn" id="fft-peak" style="border:1px solid var(--line);border-radius:6px">Peak<span class="hide-sm"> Hold</span></button>
       </div>
@@ -383,10 +434,12 @@ tr.pass-row.hl{opacity:1;background:rgba(76,201,240,.18);box-shadow:inset 3px 0 
   <section class="card c12 m-tl">
     <div class="ch">
       <h2>Schedule Timeline</h2>
-      <div style="display:flex;gap:6px;align-items:center">
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <span class="sub-muted hide-sm">Height = Max El (0°–90°)</span>
         <div class="btn-grp">
           <button type="button" class="btn on" data-win="43200">12h</button>
           <button type="button" class="btn" data-win="86400">24h</button>
+          <button type="button" class="btn" data-win="172800">48h</button>
         </div>
       </div>
     </div>
@@ -411,12 +464,49 @@ tr.pass-row.hl{opacity:1;background:rgba(76,201,240,.18);box-shadow:inset 3px 0 
 const C_KM_S=299792.458;
 const $=id=>document.getElementById(id);
 const tip=$('tip');
-let state=null,fftData=null,peakBins=null,showPeak=false;
-let spanHz=0,tlWinSec=43200,selectedPassKey='',hoverPassKey='',tzMode='utc',tzInitialized=false,srvOffsetMs=0;
-let lastFftMeta={centerHz:0,bwHz:0,targetHz:0};
+let state=null,fftData=null,peakBins=null,peakStartHz=0,peakEndHz=0,showPeak=false;
+let spanMode='0',wfWinSec=300,tlWinSec=43200,selectedPassKey='',hoverPassKey='',tzMode='utc',tzInitialized=false,srvOffsetMs=0;
+let lastFftMeta={centerHz:0,bwHz:0,targetHz:0,specH:0,wfTop:0,wfH:0,nowSec:0,padL:46,padT:12,padB:20,pw:0,wfCurves:[]};
+let wfHistory=[],wfFloorDb=null,wfDirty=true;
+let wfCanvas=document.createElement('canvas'),wfKey='';
+const WF_MAX_SEC=920;
+const WF_LUT=(()=>{
+  const stops=[
+    [0.00, 9,  12,  17],
+    [0.20, 20, 28,  72],
+    [0.45, 22, 118, 156],
+    [0.65, 34, 211, 238],
+    [0.83, 245,158, 11],
+    [1.00, 254,249, 195]
+  ];
+  const lut=new Uint8Array(256*3);
+  for(let i=0;i<256;i++){
+    const t=i/255;
+    let a=stops[0],b=stops[stops.length-1];
+    for(let s=0;s<stops.length-1;s++){
+      if(t>=stops[s][0]&&t<=stops[s+1][0]){a=stops[s];b=stops[s+1];break;}
+    }
+    const f=(b[0]>a[0])?(t-a[0])/(b[0]-a[0]):0;
+    lut[i*3]=Math.round(a[1]+(b[1]-a[1])*f);
+    lut[i*3+1]=Math.round(a[2]+(b[2]-a[2])*f);
+    lut[i*3+2]=Math.round(a[3]+(b[3]-a[3])*f);
+  }
+  return lut;
+})();
 const passKey=p=>`${p.norad}_${Math.round(p.aos_time)}`;
 const allSchedulePasses=()=>[...(state?.schedule?.past_passes||[]),...(state?.schedule?.passes||[])];
 const getSelectedPass=()=>selectedPassKey?(allSchedulePasses().find(p=>passKey(p)===selectedPassKey)||null):null;
+function isLivePass(p){
+  if(!p||p.past)return false;
+  const passes=state?.schedule?.passes||[];
+  if(p.active)return true;
+  const hasAct=passes.some(x=>x.active);
+  const firstSel=passes.find(x=>x.selected);
+  if(!hasAct&&firstSel&&passKey(firstSel)===passKey(p))return true;
+  const ot=state?.object_tracker||{};
+  if(ot.object_norad&&ot.object_norad===p.norad&&ot.next_aos_time>0&&Math.abs(ot.next_aos_time-p.aos_time)<60)return true;
+  return false;
+}
 function syncHoverClasses(){
   document.querySelectorAll('#pass-tbody tr.pass-row').forEach(tr=>{
     tr.classList.toggle('hov', Boolean(hoverPassKey)&&tr.dataset.k===hoverPassKey);
@@ -434,7 +524,9 @@ function syncHoverClasses(){
   });
 }
 function selectPass(key,scrollList){
-  selectedPassKey=(selectedPassKey===key?'':key);
+  const target=allSchedulePasses().find(p=>passKey(p)===key);
+  if(target&&isLivePass(target)){selectedPassKey='';}
+  else{selectedPassKey=(selectedPassKey===key?'':key);}
   renderPolar();renderTimeline();renderPassTable();
   if(scrollList&&selectedPassKey){
     const tr=document.querySelector(`#pass-tbody tr.pass-row[data-k="${selectedPassKey}"]`);
@@ -522,6 +614,124 @@ function dopplerBandHz(f0){
   let estimated=false;
   if(rrMin===0&&rrMax===0&&f0>0){rrMin=-7.6;rrMax=7.6;estimated=true;}
   return {dfLow:-f0*rrMax/C_KM_S,dfHigh:-f0*rrMin/C_KM_S,estimated};
+}
+function getDesiredView(){
+  const d=fftData||{};
+  const fullCenter=d.center_hz||state?.device?.frequency||state?.frequency||0;
+  const fullBw=d.bandwidth_hz||state?.device?.samplerate||0;
+  const f0=targetFreqHz();
+  let reqSpanHz=0;
+  if(spanMode==='doppler'){
+    if(f0>0){
+      const db=dopplerBandHz(f0);
+      const maxShift=Math.max(Math.abs(db.dfLow),Math.abs(db.dfHigh),(db.dfHigh-db.dfLow)/2);
+      reqSpanHz=Math.max(4000,Math.round(4*maxShift));
+    }else{
+      reqSpanHz=50000;
+    }
+  }else{
+    reqSpanHz=Number(spanMode)||0;
+  }
+  const viewCenter=(reqSpanHz>0&&f0>0)?f0:fullCenter;
+  const viewBw=(reqSpanHz>0&&fullBw>0)?Math.min(reqSpanHz,fullBw):(fullBw||reqSpanHz);
+  return {fullCenter,fullBw,f0,reqSpanHz,centerHz:viewCenter,bwHz:viewBw};
+}
+function interpRangeRate(pts,t){
+  if(!pts||!pts.length)return null;
+  if(t<=pts[0].t)return pts[0].rr;
+  if(t>=pts[pts.length-1].t)return pts[pts.length-1].rr;
+  let lo=0,hi=pts.length-1;
+  while(hi-lo>1){
+    const mid=(lo+hi)>>1;
+    if(pts[mid].t<=t)lo=mid;else hi=mid;
+  }
+  const a=pts[lo],b=pts[hi];
+  const dt=b.t-a.t;
+  if(dt<=0)return a.rr;
+  return a.rr+((t-a.t)/dt)*(b.rr-a.rr);
+}
+function getWaterfallCurves(tMin,tMax){
+  const curves=[],seen=new Set();
+  const ot=state?.object_tracker||{};
+  const liveF0=targetFreqHz();
+  const livePts=(state?.polar_plot?.points)||[];
+  if(liveF0>0&&livePts.length>1){
+    const aos=livePts[0].t,los=livePts[livePts.length-1].t;
+    if(los>=tMin&&aos<=tMax){
+      const dk=`${ot.object_norad||0}_${Math.round(aos/60)}`;
+      seen.add(dk);
+      curves.push({name:ot.object_name||'Target',norad:ot.object_norad||0,f0:liveF0,pts:livePts,aos,los,primary:true});
+    }
+  }
+  const sch=state?.schedule||{};
+  const all=[...(sch.past_passes||[]),...(sch.passes||[])];
+  for(const p of all){
+    if(!Array.isArray(p.points)||p.points.length<2)continue;
+    if(p.los_time<tMin||p.aos_time>tMax)continue;
+    const f0=(p.frequencies&&p.frequencies.length)?p.frequencies[0]:0;
+    if(!(f0>0))continue;
+    const dk=`${p.norad}_${Math.round(p.aos_time/60)}`;
+    if(seen.has(dk))continue;
+    if(ot.object_norad&&ot.object_norad===p.norad&&ot.next_aos_time>0&&Math.abs(ot.next_aos_time-p.aos_time)<60)continue;
+    seen.add(dk);
+    curves.push({name:p.name||`#${p.norad}`,norad:p.norad,f0,pts:p.points,aos:p.aos_time,los:p.los_time,primary:Boolean(p.active)});
+  }
+  return curves;
+}
+function rebuildWaterfallCanvas(pw,wfH,viewStart,viewEnd,nowSec){
+  if(pw<=0||wfH<=0||viewEnd<=viewStart)return;
+  if(wfCanvas.width!==pw||wfCanvas.height!==wfH){wfCanvas.width=pw;wfCanvas.height=wfH;}
+  const wctx=wfCanvas.getContext('2d');
+  const img=wctx.createImageData(pw,wfH);
+  const data=img.data;
+  const grid=new Float32Array(pw*wfH);
+  grid.fill(-1e9);
+  const tMin=nowSec-wfWinSec;
+  const viewBw=viewEnd-viewStart;
+  for(let i=0;i<wfHistory.length;i++){
+    const s=wfHistory[i];
+    if(s.t<tMin||s.t>nowSec+1)continue;
+    const r=Math.max(0,Math.min(wfH-1,Math.floor(((nowSec-s.t)/wfWinSec)*wfH)));
+    const sb=s.bins,n=sb.length;
+    if(!n||s.fEnd<=s.fStart)continue;
+    if(s.fEnd<viewStart||s.fStart>viewEnd)continue;
+    const sBw=s.fEnd-s.fStart;
+    const rowOff=r*pw;
+    const cStart=Math.max(0,Math.floor(((s.fStart-viewStart)/viewBw)*pw));
+    const cEnd=Math.min(pw-1,Math.ceil(((s.fEnd-viewStart)/viewBw)*pw));
+    for(let c=cStart;c<=cEnd;c++){
+      const fLo=viewStart+(c/pw)*viewBw;
+      const fHi=viewStart+((c+1)/pw)*viewBw;
+      let i0=Math.floor(((fLo-s.fStart)/sBw)*n);
+      let i1=Math.ceil(((fHi-s.fStart)/sBw)*n);
+      if(i0<0)i0=0;
+      if(i1>n)i1=n;
+      if(i1<=i0){
+        const ic=Math.max(0,Math.min(n-1,Math.floor((((fLo+fHi)*0.5-s.fStart)/sBw)*n)));
+        const val=sb[ic]*0.1;
+        if(val>grid[rowOff+c])grid[rowOff+c]=val;
+      }else{
+        let mx=-1e9;
+        for(let k=i0;k<i1;k++){const val=sb[k]*0.1;if(val>mx)mx=val;}
+        if(mx>grid[rowOff+c])grid[rowOff+c]=mx;
+      }
+    }
+  }
+  const d=fftData||{};
+  const baseFloor=(wfFloorDb!=null&&Number.isFinite(wfFloorDb))?wfFloorDb:(Number.isFinite(d.scale_min)?d.scale_min+20:-95);
+  const vMin=baseFloor-4, vSpan=42;
+  for(let p=0;p<pw*wfH;p++){
+    const o=p*4;
+    const val=grid[p];
+    if(val<-1e8){
+      data[o]=9;data[o+1]=12;data[o+2]=17;data[o+3]=255;
+    }else{
+      const idx=Math.max(0,Math.min(255,Math.round(((val-vMin)/vSpan)*255)))*3;
+      data[o]=WF_LUT[idx];data[o+1]=WF_LUT[idx+1];data[o+2]=WF_LUT[idx+2];data[o+3]=255;
+    }
+  }
+  wctx.putImageData(img,0,0);
+  wfDirty=false;
 }
 
 function updateClock(){
@@ -761,19 +971,28 @@ function drawFft(hoverPx=null){
 
   const d=fftData||{};
   const bins=Array.isArray(d.bins)?d.bins:[];
-  const fullCenter=d.center_hz||state?.device?.frequency||state?.frequency||0;
-  const fullBw=d.bandwidth_hz||state?.device?.samplerate||0;
-  const f0=targetFreqHz();
-  const viewCenter=(spanHz>0&&f0>0)?f0:fullCenter;
-  const viewBw=(spanHz>0&&fullBw>0)?Math.min(spanHz,fullBw):fullBw;
-  lastFftMeta={centerHz:viewCenter,bwHz:viewBw,targetHz:f0};
-  const padL=W<440?40:46,padR=10,padT=12,padB=20,pw=W-padL-padR,ph=H-padT-padB;
-  const yTicks=ph<170?4:6;
+  const dv=getDesiredView();
+  const fullCenter=dv.fullCenter, fullBw=dv.fullBw, f0=dv.f0;
+  const viewCenter=dv.centerHz, viewBw=dv.bwHz;
+  const viewStart=viewCenter-viewBw/2, viewEnd=viewCenter+viewBw/2;
+  const bStart=Number.isFinite(d.view_start_hz)?d.view_start_hz:(fullCenter-fullBw/2);
+  const bEnd=Number.isFinite(d.view_end_hz)?d.view_end_hz:(fullCenter+fullBw/2);
+  const padL=W<440?40:46,padR=10,padT=12,padB=20,pw=Math.max(40,W-padL-padR);
+  const showWf=(wfWinSec>0&&H>=180);
+  const innerH=H-padT-padB;
+  const specH=showWf?Math.floor((innerH-4)*0.48):innerH;
+  const wfTop=showWf?(padT+specH+4):0;
+  const wfH=showWf?(H-padB-wfTop):0;
+  const nowSec=(d.server_time||(state?.server_time)||((Date.now()+srvOffsetMs)/1000));
+  const yTicks=specH<120?3:(specH<170?4:6);
   const xTicks=pw<360?4:(pw<560?6:8);
   const sMin=Number.isFinite(d.scale_min)?d.scale_min:-120;
   const sMax=Number.isFinite(d.scale_max)?d.scale_max:0;
-  const xOfF=f=>viewBw>0?(padL+((f-(viewCenter-viewBw/2))/viewBw)*pw):(padL+pw/2);
-  const yOfDb=db=>padT+ph*(1-Math.max(0,Math.min(1,(db-sMin)/(sMax-sMin||1))));
+  const xOfF=f=>viewBw>0?(padL+((f-viewStart)/viewBw)*pw):(padL+pw/2);
+  const yOfDb=db=>padT+specH*(1-Math.max(0,Math.min(1,(db-sMin)/(sMax-sMin||1))));
+  const yOfT=t=>wfTop+((nowSec-t)/wfWinSec)*wfH;
+  const wfCurves=showWf?getWaterfallCurves(nowSec-wfWinSec,nowSec):[];
+  lastFftMeta={centerHz:viewCenter,bwHz:viewBw,targetHz:f0,specH,wfTop,wfH,nowSec,padL,padT,padB,pw,wfCurves};
 
   ctx.strokeStyle='#1f2837';ctx.lineWidth=1;ctx.font=(W<420?'10':'11')+'px ui-monospace,monospace';ctx.fillStyle='#7e8ba3';
   for(let g=0;g<=yTicks;g++){
@@ -783,10 +1002,11 @@ function drawFft(hoverPx=null){
   }
   if(viewBw>0&&viewCenter>0){
     const lblW=W<420?44:54;
+    const dec=viewBw<60000?5:(viewBw<300000?4:3);
     for(let i=0;i<=xTicks;i++){
-      const f=viewCenter-viewBw/2+(viewBw*i/xTicks),x=xOfF(f);
-      ctx.beginPath();ctx.moveTo(x,padT);ctx.lineTo(x,padT+ph);ctx.stroke();
-      const lbl=(f/1e6).toFixed(viewBw<300000?4:3);
+      const f=viewStart+(viewBw*i/xTicks),x=xOfF(f);
+      ctx.beginPath();ctx.moveTo(x,padT);ctx.lineTo(x,padT+specH);ctx.stroke();
+      const lbl=(f/1e6).toFixed(dec);
       ctx.fillText(lbl,Math.max(padL,Math.min(W-padR-lblW,x-lblW/2)),H-5);
     }
   }
@@ -794,15 +1014,15 @@ function drawFft(hoverPx=null){
     const db=dopplerBandHz(f0);
     const x1=Math.max(padL,xOfF(f0+db.dfLow)), x2=Math.min(W-padR,xOfF(f0+db.dfHigh));
     if(x2>x1){
-      ctx.fillStyle='rgba(251,146,60,0.16)';ctx.fillRect(x1,padT,x2-x1,ph);
+      ctx.fillStyle='rgba(251,146,60,0.16)';ctx.fillRect(x1,padT,x2-x1,specH);
       ctx.strokeStyle='rgba(251,146,60,0.65)';ctx.setLineDash([4,3]);
-      ctx.beginPath();ctx.moveTo(x1,padT);ctx.lineTo(x1,padT+ph);ctx.moveTo(x2,padT);ctx.lineTo(x2,padT+ph);ctx.stroke();
+      ctx.beginPath();ctx.moveTo(x1,padT);ctx.lineTo(x1,padT+specH);ctx.moveTo(x2,padT);ctx.lineTo(x2,padT+specH);ctx.stroke();
       ctx.setLineDash([]);
     }
     const xt=xOfF(f0);
     if(xt>=padL&&xt<=W-padR){
       ctx.strokeStyle='#fbbf24';ctx.lineWidth=1.5;ctx.setLineDash([5,3]);
-      ctx.beginPath();ctx.moveTo(xt,padT);ctx.lineTo(xt,padT+ph);ctx.stroke();
+      ctx.beginPath();ctx.moveTo(xt,padT);ctx.lineTo(xt,padT+specH);ctx.stroke();
       ctx.setLineDash([]);
       const nLbl=W<420?fmtMhz(f0):('Nominal '+fmtMhz(f0));
       ctx.fillStyle='#fbbf24';ctx.fillText(nLbl,Math.max(padL+2,Math.min(W-padR-(W<420?54:112),xt+4)),padT+12);
@@ -812,7 +1032,7 @@ function drawFft(hoverPx=null){
       const fLive=f0*(1-ot.sat_range_rate/C_KM_S), xl=xOfF(fLive);
       if(xl>=padL&&xl<=W-padR){
         ctx.strokeStyle='#38d399';ctx.lineWidth=2;
-        ctx.beginPath();ctx.moveTo(xl,padT);ctx.lineTo(xl,padT+ph);ctx.stroke();
+        ctx.beginPath();ctx.moveTo(xl,padT);ctx.lineTo(xl,padT+specH);ctx.stroke();
         const dLbl=W<420?('D '+fmtMhz(fLive)):('Doppler '+fmtMhz(fLive));
         ctx.fillStyle='#38d399';ctx.fillText(dLbl,Math.max(padL+2,Math.min(W-padR-(W<420?66:118),xl+4)),padT+25);
       }
@@ -822,42 +1042,129 @@ function drawFft(hoverPx=null){
     const xv=xOfF(v.freq_hz);
     if(xv>=padL&&xv<=W-padR){
       ctx.strokeStyle='#ef4444';ctx.lineWidth=1.5;
-      ctx.beginPath();ctx.moveTo(xv,padT);ctx.lineTo(xv,padT+ph);ctx.stroke();
-      ctx.fillStyle='#ef4444';ctx.fillText('VFO',Math.min(W-35,xv+3),padT+ph-6);
+      ctx.beginPath();ctx.moveTo(xv,padT);ctx.lineTo(xv,padT+specH);ctx.stroke();
+      ctx.fillStyle='#ef4444';ctx.fillText('VFO',Math.min(W-35,xv+3),padT+specH-6);
     }
   }
-  const trace=(arr,col,lw)=>{
-    if(!arr||!arr.length||fullBw<=0||viewBw<=0)return;
+  const trace=(arr,arrStart,arrEnd,col,lw)=>{
+    if(!arr||!arr.length||arrEnd<=arrStart||viewBw<=0)return;
     ctx.strokeStyle=col;ctx.lineWidth=lw;ctx.beginPath();
     let started=false;
+    const span=arrEnd-arrStart;
     for(let i=0;i<arr.length;i++){
-      const f=(fullCenter-fullBw/2)+((i+0.5)/arr.length)*fullBw;
-      if(f<viewCenter-viewBw/2||f>viewCenter+viewBw/2)continue;
+      const f=arrStart+((i+0.5)/arr.length)*span;
+      if(f<viewStart||f>viewEnd)continue;
       const x=xOfF(f), y=yOfDb(arr[i]);
       if(!started){ctx.moveTo(x,y);started=true;}else ctx.lineTo(x,y);
     }
     ctx.stroke();
   };
-  if(showPeak&&peakBins)trace(peakBins,'rgba(245,158,11,0.55)',1.2);
-  trace(bins,'#4cc9f0',1.6);
+  if(showPeak&&peakBins)trace(peakBins,peakStartHz,peakEndHz,'rgba(245,158,11,0.55)',1.2);
+  trace(bins,bStart,bEnd,'#4cc9f0',1.6);
 
   if(bins.length===0){
     ctx.fillStyle='#8e9ab0';ctx.font='13px system-ui,sans-serif';
-    ctx.fillText(d.sdr_started===false?'SDR is waiting for next pass (stop_sdr_when_idle)':'Waiting for FFT frames...',padL+16,padT+ph/2);
+    ctx.fillText(d.sdr_started===false?'SDR is waiting for next pass (stop_sdr_when_idle)':'Waiting for FFT frames...',padL+16,padT+specH/2);
   }
-  if(hoverPx&&hoverPx.x>=padL&&hoverPx.x<=W-padR&&hoverPx.y>=padT&&hoverPx.y<=padT+ph){
+
+  if(showWf&&wfH>16){
+    ctx.strokeStyle='#2b3446';ctx.lineWidth=1;
+    ctx.beginPath();ctx.moveTo(padL,padT+specH+2);ctx.lineTo(W-padR,padT+specH+2);ctx.stroke();
+    const curWfKey=`${pw}x${wfH}_${Math.round(viewStart)}_${Math.round(viewEnd)}_${wfWinSec}_${Math.round(nowSec)}`;
+    if(wfDirty||curWfKey!==wfKey){
+      rebuildWaterfallCanvas(pw,wfH,viewStart,viewEnd,nowSec);
+      wfKey=curWfKey;
+    }
+    ctx.drawImage(wfCanvas,padL,wfTop);
+    const tStep=wfWinSec<=120?30:(wfWinSec<=300?60:300);
+    ctx.font=(W<420?'9':'10')+'px ui-monospace,monospace';
+    ctx.fillStyle='#7e8ba3';ctx.strokeStyle='rgba(255,255,255,0.08)';ctx.lineWidth=1;
+    for(let age=0;age<=wfWinSec;age+=tStep){
+      const y=wfTop+(age/wfWinSec)*wfH;
+      if(age>0&&age<wfWinSec){
+        ctx.beginPath();ctx.moveTo(padL,y);ctx.lineTo(W-padR,y);ctx.stroke();
+      }
+      const lbl=age===0?'0s':(age<60?`-${age}s`:`-${Math.round(age/60)}m`);
+      const ly=Math.max(wfTop+9,Math.min(wfTop+wfH-2,y+3));
+      ctx.fillText(lbl,4,ly);
+    }
+    ctx.save();
+    ctx.beginPath();ctx.rect(padL,wfTop,pw,wfH);ctx.clip();
+    if(f0>0&&viewBw>0){
+      const xt=xOfF(f0);
+      if(xt>=padL&&xt<=W-padR){
+        ctx.strokeStyle='rgba(251,191,36,0.45)';ctx.lineWidth=1;ctx.setLineDash([4,4]);
+        ctx.beginPath();ctx.moveTo(xt,wfTop);ctx.lineTo(xt,wfTop+wfH);ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+    for(const cvInfo of wfCurves){
+      const tStart=Math.max(nowSec-wfWinSec,cvInfo.aos);
+      const tEnd=Math.min(nowSec,cvInfo.los);
+      if(tEnd<=tStart)continue;
+      const samples=[];
+      const rrS=interpRangeRate(cvInfo.pts,tStart);
+      if(rrS!=null)samples.push({t:tStart,rr:rrS});
+      for(const pt of cvInfo.pts){
+        if(pt.t>tStart&&pt.t<tEnd)samples.push({t:pt.t,rr:pt.rr});
+      }
+      const rrE=interpRangeRate(cvInfo.pts,tEnd);
+      if(rrE!=null)samples.push({t:tEnd,rr:rrE});
+      if(samples.length<2)continue;
+      const drawPath=()=>{
+        ctx.beginPath();
+        samples.forEach((sp,idx)=>{
+          const fD=cvInfo.f0*(1-sp.rr/C_KM_S);
+          const x=xOfF(fD),y=yOfT(sp.t);
+          if(idx===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);
+        });
+        ctx.stroke();
+      };
+      ctx.lineCap='round';ctx.lineJoin='round';
+      ctx.strokeStyle='rgba(9,12,17,0.78)';ctx.lineWidth=3.5;ctx.setLineDash([]);
+      drawPath();
+      ctx.strokeStyle=cvInfo.primary?'rgba(56,211,153,0.92)':'rgba(147,197,253,0.75)';
+      ctx.lineWidth=1.8;ctx.setLineDash([5,4]);
+      drawPath();
+      ctx.setLineDash([]);
+      const mark=(tMark,lbl,col)=>{
+        if(tMark<tStart||tMark>tEnd)return;
+        const rrM=interpRangeRate(cvInfo.pts,tMark);
+        if(rrM==null)return;
+        const x=xOfF(cvInfo.f0*(1-rrM/C_KM_S)),y=yOfT(tMark);
+        if(x<padL||x>W-padR)return;
+        ctx.fillStyle=col;ctx.beginPath();ctx.arc(x,y,3,0,Math.PI*2);ctx.fill();
+        ctx.font='10px ui-monospace,monospace';
+        ctx.fillText(lbl,Math.max(padL+2,Math.min(W-padR-28,x+5)),Math.max(wfTop+10,Math.min(wfTop+wfH-3,y+3)));
+      };
+      if(cvInfo.aos>=nowSec-wfWinSec&&cvInfo.aos<=nowSec)mark(cvInfo.aos,'AOS','#38d399');
+      if(cvInfo.los>=nowSec-wfWinSec&&cvInfo.los<=nowSec)mark(cvInfo.los,'LOS','#ef4444');
+      let tcaPt=cvInfo.pts[0];
+      for(const pt of cvInfo.pts){if(pt.el>tcaPt.el)tcaPt=pt;}
+      if(tcaPt&&tcaPt.t>=tStart&&tcaPt.t<=tEnd)mark(tcaPt.t,'TCA','#fbbf24');
+    }
+    ctx.restore();
+    ctx.strokeStyle='#2b3446';ctx.lineWidth=1;
+    ctx.strokeRect(padL,wfTop,pw,wfH);
+  }
+
+  if(hoverPx&&hoverPx.x>=padL&&hoverPx.x<=W-padR&&hoverPx.y>=padT&&hoverPx.y<=H-padB){
     ctx.strokeStyle='rgba(255,255,255,0.45)';ctx.lineWidth=1;ctx.setLineDash([3,3]);
-    ctx.beginPath();ctx.moveTo(hoverPx.x,padT);ctx.lineTo(hoverPx.x,padT+ph);ctx.moveTo(padL,hoverPx.y);ctx.lineTo(W-padR,hoverPx.y);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(hoverPx.x,padT);ctx.lineTo(hoverPx.x,H-padB);ctx.moveTo(padL,hoverPx.y);ctx.lineTo(W-padR,hoverPx.y);ctx.stroke();
     ctx.setLineDash([]);
   }
   if($('fft-legend')){
     const parts=[`<span class="lg-i"><span class="lg-sw" style="background:#4cc9f0"></span>Live FFT</span>`];
     if(showPeak)parts.push(`<span class="lg-i"><span class="lg-sw" style="background:#f59e0b"></span>Peak Hold</span>`);
+    if(d.fft_size>0&&fullBw>0){
+      const kLbl=d.fft_size>=1024?(Math.round(d.fft_size/1024)+'k'):String(d.fft_size);
+      parts.push(`<span class="lg-i"><span class="sub-muted">FFT ${kLbl} (${(fullBw/d.fft_size).toFixed(0)} Hz/bin)</span></span>`);
+    }
     if(f0>0){
       const db=dopplerBandHz(f0);
       parts.push(`<span class="lg-i"><span class="lg-sw" style="background:#fbbf24"></span>Target ${fmtMhz(f0)} MHz</span>`);
       parts.push(`<span class="lg-i"><span class="lg-sw" style="background:rgba(251,146,60,.6)"></span>Doppler ${(db.dfLow/1000).toFixed(1)}..+${(db.dfHigh/1000).toFixed(1)} kHz</span>`);
-      parts.push(`<span class="lg-i"><span class="lg-sw" style="background:#38d399"></span>Live Doppler</span>`);
+      parts.push(`<span class="lg-i"><span class="lg-sw" style="background:#38d399"></span>${showWf?'Doppler curve':'Live Doppler'}</span>`);
     }
     $('fft-legend').innerHTML=parts.join('');
   }
@@ -867,18 +1174,38 @@ $('fft-cv').onmousemove=function(ev){
   const r=this.getBoundingClientRect();
   const px=ev.clientX-r.left, py=ev.clientY-r.top;
   drawFft({x:px,y:py});
-  const W=r.width,H=r.height,padL=W<440?40:46,padR=10,padT=12,padB=20,pw=W-padL-padR,ph=H-padT-padB;
-  if(px<padL||px>W-padR||py<padT||py>padT+ph||lastFftMeta.bwHz<=0){hideTip();return;}
+  const W=r.width,H=r.height,padL=lastFftMeta.padL||(W<440?40:46),padR=10,padT=12,padB=20,pw=W-padL-padR;
+  if(px<padL||px>W-padR||py<padT||py>H-padB||lastFftMeta.bwHz<=0){hideTip();return;}
   const d=fftData||{};
-  const sMin=Number.isFinite(d.scale_min)?d.scale_min:-120, sMax=Number.isFinite(d.scale_max)?d.scale_max:0;
   const f=(lastFftMeta.centerHz-lastFftMeta.bwHz/2)+((px-padL)/pw)*lastFftMeta.bwHz;
-  const curDb=sMax-((py-padT)/ph)*(sMax-sMin);
+  const dfTxt=lastFftMeta.targetHz>0?`\nΔf target: ${((f-lastFftMeta.targetHz)>=0?'+':'')}${((f-lastFftMeta.targetHz)/1000).toFixed(2)} kHz`:'';
+  if(lastFftMeta.wfH>0&&py>=lastFftMeta.wfTop&&py<=lastFftMeta.wfTop+lastFftMeta.wfH){
+    const tRow=lastFftMeta.nowSec-((py-lastFftMeta.wfTop)/lastFftMeta.wfH)*wfWinSec;
+    let predTxt='';
+    for(const cvInfo of (lastFftMeta.wfCurves||[])){
+      if(tRow>=cvInfo.aos&&tRow<=cvInfo.los){
+        const rr=interpRangeRate(cvInfo.pts,tRow);
+        if(rr!=null){
+          const dop=-cvInfo.f0*rr/C_KM_S;
+          const off=f-(cvInfo.f0+dop);
+          predTxt=`\nPred Doppler: ${(dop>=0?'+':'')}${(dop/1000).toFixed(2)} kHz (Δ ${(off>=0?'+':'')}${(off/1000).toFixed(2)} kHz)`;
+          break;
+        }
+      }
+    }
+    showTip(ev.clientX,ev.clientY,`Freq: ${(f/1e6).toFixed(5)} MHz${dfTxt}\nTime: ${fmtTsPlain(tRow)} (-${fmtDur(Math.max(0,lastFftMeta.nowSec-tRow))})${predTxt}`);
+    return;
+  }
+  const specH=lastFftMeta.specH||(H-padT-padB);
+  const sMin=Number.isFinite(d.scale_min)?d.scale_min:-120, sMax=Number.isFinite(d.scale_max)?d.scale_max:0;
+  const curDb=sMax-((py-padT)/specH)*(sMax-sMin);
   let binTxt='';
-  if(Array.isArray(d.bins)&&d.bins.length&&d.bandwidth_hz>0){
-    const idx=Math.floor(((f-(d.center_hz-d.bandwidth_hz/2))/d.bandwidth_hz)*d.bins.length);
+  const bStart=Number.isFinite(d.view_start_hz)?d.view_start_hz:(d.center_hz-d.bandwidth_hz/2);
+  const bEnd=Number.isFinite(d.view_end_hz)?d.view_end_hz:(d.center_hz+d.bandwidth_hz/2);
+  if(Array.isArray(d.bins)&&d.bins.length&&bEnd>bStart){
+    const idx=Math.floor(((f-bStart)/(bEnd-bStart))*d.bins.length);
     if(idx>=0&&idx<d.bins.length)binTxt=`\nBin Level: ${d.bins[idx].toFixed(1)} dB`;
   }
-  const dfTxt=lastFftMeta.targetHz>0?`\nΔf target: ${((f-lastFftMeta.targetHz)>=0?'+':'')}${((f-lastFftMeta.targetHz)/1000).toFixed(2)} kHz`:'';
   showTip(ev.clientX,ev.clientY,`Freq: ${(f/1e6).toFixed(5)} MHz${dfTxt}\nCursor: ${curDb.toFixed(1)} dB${binTxt}`);
 };
 $('fft-cv').onmouseleave=function(){hideTip();drawFft(null);};
@@ -891,33 +1218,40 @@ function renderTimeline(){
   const sats=[]; const seen=new Set();
   tracked.forEach(t=>{if(!seen.has(t.norad)){seen.add(t.norad);sats.push({norad:t.norad,name:t.name});}});
   passes.forEach(p=>{if(!seen.has(p.norad)){seen.add(p.norad);sats.push({norad:p.norad,name:p.name});}});
-  const rowH=28,topH=22,padL=140,padR=16,W=900,pw=W-padL-padR,H=topH+Math.max(1,sats.length)*rowH+10;
+  const rowH=34,maxBarH=rowH-6,topH=22,padL=140,padR=16,W=900,pw=W-padL-padR,H=topH+Math.max(1,sats.length)*rowH+10;
   svg.setAttribute('viewBox',`0 0 ${W} ${H}`);
   let h=`<rect x="0" y="0" width="${W}" height="${H}" fill="#090c11" rx="6"/>`;
-  const stepSec=tlWinSec>43200?7200:3600;
+  const stepSec=tlWinSec>86400?14400:(tlWinSec>43200?7200:3600);
   const firstTick=Math.ceil(nowSec/stepSec)*stepSec;
   for(let t=firstTick;t<=nowSec+tlWinSec;t+=stepSec){
     const x=padL+((t-nowSec)/tlWinSec)*pw;
     const dt=new Date(t*1000), utc=(tzMode==='utc');
-    const lbl=pad2(utc?dt.getUTCHours():dt.getHours())+':00';
-    h+=`<line x1="${x.toFixed(1)}" y1="${topH}" x2="${x.toFixed(1)}" y2="${H-4}" stroke="#1c2432"/>`;
-    h+=`<text x="${x.toFixed(1)}" y="15" fill="#7e8ba3" font-size="11" text-anchor="middle">${lbl}</text>`;
+    const hr=utc?dt.getUTCHours():dt.getHours();
+    const isMid=(hr===0);
+    const lbl=(isMid&&tlWinSec>43200)?`${pad2((utc?dt.getUTCMonth():dt.getMonth())+1)}-${pad2(utc?dt.getUTCDate():dt.getDate())}`:(pad2(hr)+':00');
+    h+=`<line x1="${x.toFixed(1)}" y1="${topH}" x2="${x.toFixed(1)}" y2="${H-4}" stroke="${isMid?'#2d3a4f':'#1c2432'}"/>`;
+    h+=`<text x="${x.toFixed(1)}" y="15" fill="${isMid?'#b5c3d9':'#7e8ba3'}" font-size="11" font-weight="${isMid?'700':'400'}" text-anchor="middle">${lbl}</text>`;
   }
   h+=`<line x1="${padL}" y1="${topH}" x2="${padL}" y2="${H-4}" stroke="#ef4444" stroke-width="1.5"/>`;
   sats.forEach((s,idx)=>{
     const y=topH+idx*rowH;
+    const midY=y+rowH-3-maxBarH/2;
     const col=satColor(s.norad);
     h+=`<line x1="0" y1="${y}" x2="${W}" y2="${y}" stroke="#192130"/>`;
-    h+=`<text x="8" y="${y+18}" fill="${col}" font-size="11.5" font-weight="600">${s.name.slice(0,16)}</text>`;
+    h+=`<line x1="${padL}" y1="${midY.toFixed(1)}" x2="${W-padR}" y2="${midY.toFixed(1)}" stroke="#161d29" stroke-dasharray="2 3"/>`;
+    h+=`<text x="8" y="${(y+rowH/2+4).toFixed(1)}" fill="${col}" font-size="11.5" font-weight="600">${s.name.slice(0,16)}</text>`;
     passes.filter(p=>p.norad===s.norad).forEach(p=>{
       const x1=Math.max(padL,padL+((p.aos_time-nowSec)/tlWinSec)*pw);
       const x2=Math.min(W-padR,padL+((p.los_time-nowSec)/tlWinSec)*pw);
       if(x2<=padL||x1>=W-padR)return;
       const bw=Math.max(4,x2-x1), key=passKey(p);
+      const el=Math.max(0,Math.min(90,Number(p.max_elevation)||0));
+      const bh=Math.max(4,(el/90)*maxBarH);
+      const by=(y+rowH-3)-bh;
       const isSel=(selectedPassKey===key), isHov=(hoverPassKey===key), defSel=(p.selected||p.active);
       const strk=isSel?'#4cc9f0':(isHov?'#93c5fd':(defSel?'#fff':'none'));
       const sw=isSel?2.5:(isHov?2:(defSel?1.5:0));
-      h+=`<rect class="tl-pass" data-k="${key}" data-sel="${defSel?1:0}" x="${x1.toFixed(1)}" y="${y+4}" width="${bw.toFixed(1)}" height="${rowH-8}" rx="3" fill="${col}" fill-opacity="${defSel||isSel?'.85':'.4'}" stroke="${strk}" stroke-width="${sw}"/>`;
+      h+=`<rect class="tl-pass" data-k="${key}" data-sel="${defSel?1:0}" x="${x1.toFixed(1)}" y="${by.toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="3" fill="${col}" fill-opacity="${defSel||isSel?'.85':'.45'}" stroke="${strk}" stroke-width="${sw}"/>`;
     });
   });
   svg.innerHTML=h;
@@ -928,7 +1262,8 @@ function renderTimeline(){
     el.onmouseenter=()=>{hoverPassKey=el.dataset.k;syncHoverClasses();};
     el.onmousemove=ev=>{
       const fStr=p.frequencies?.length?p.frequencies.map(f=>fmtMhz(f)+' MHz').join(', '):'';
-      showTip(ev.clientX,ev.clientY,`${p.name} (#${p.norad})\nAOS: ${fmtTsPlain(p.aos_time)}\nLOS: ${fmtTsPlain(p.los_time)}\nDur: ${fmtDur(p.duration)} · Max El: ${p.max_elevation.toFixed(1)}°${fStr?'\nFreq: '+fStr:''}\nClick to preview & highlight`);
+      const hint=isLivePass(p)?'Click to show Live Sky Track':'Click to preview & highlight';
+      showTip(ev.clientX,ev.clientY,`${p.name} (#${p.norad})\nAOS: ${fmtTsPlain(p.aos_time)}\nLOS: ${fmtTsPlain(p.los_time)}\nDur: ${fmtDur(p.duration)} · Max El: ${p.max_elevation.toFixed(1)}°${fStr?'\nFreq: '+fStr:''}\n${hint}`);
     };
     el.onmouseleave=()=>{hideTip();hoverPassKey='';syncHoverClasses();};
   });
@@ -941,6 +1276,9 @@ function renderPassTable(){
   const nowSec=state.server_time||(Date.now()/1000);
   const mel=Number(sch.min_elevation||0), melStr=mel%1?mel.toFixed(1):mel.toFixed(0);
   if(pc)pc.textContent=`${passes.length} upcoming`+(pastPasses.length?` · ${pastPasses.length} past`:'')+` · Min El ${melStr}°`;
+  const hasAct=passes.some(p=>p.active);
+  const firstSel=passes.find(p=>p.selected);
+  const firstSelKey=firstSel?passKey(firstSel):'';
   let html='';
   const addRow=(p,idx,isPast)=>{
     const key=passKey(p);
@@ -948,8 +1286,8 @@ function renderPassTable(){
     let badge='<span class="pill">Queued</span>';
     if(isPast)badge='<span class="pill">PAST</span>';
     else if(p.active)badge='<span class="pill aos">ACTIVE</span>';
-    else if(p.selected&&idx===0)badge='<span class="pill live">NEXT</span>';
-    else if(p.selected)badge='<span class="pill live">Selected</span>';
+    else if(!hasAct&&p.selected&&key===firstSelKey)badge='<span class="pill live">NEXT</span>';
+    else if(p.selected)badge='<span class="pill live">FUTURE</span>';
     else if(sch.engaged)badge='<span class="pill">Overlap</span>';
     const cd=isPast?(fmtDur(Math.max(0,nowSec-p.los_time))+' ago'):(p.active?('LOS '+fmtDur(Math.max(0,p.los_time-nowSec))):fmtDur(Math.max(0,p.aos_time-nowSec)));
     const freq=p.frequencies?.length?p.frequencies.map(fmtMhz).join(', ')+' MHz':'--';
@@ -981,11 +1319,20 @@ $('tz-utc').onclick=()=>{tzMode='utc';$('tz-utc').classList.add('on');$('tz-loc'
 $('tz-loc').onclick=()=>{tzMode='local';$('tz-loc').classList.add('on');$('tz-utc').classList.remove('on');updateClock();renderStatus();};
 document.querySelectorAll('[data-span]').forEach(b=>b.onclick=()=>{
   document.querySelectorAll('[data-span]').forEach(x=>x.classList.remove('on'));
-  b.classList.add('on');spanHz=Number(b.dataset.span)||0;drawFft(null);
+  b.classList.add('on');spanMode=b.dataset.span||'0';wfDirty=true;drawFft(null);pollFft();
+});
+document.querySelectorAll('[data-wf]').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('[data-wf]').forEach(x=>x.classList.remove('on'));
+  b.classList.add('on');wfWinSec=Number(b.dataset.wf)||0;wfDirty=true;drawFft(null);
 });
 $('fft-peak').onclick=()=>{
   showPeak=!showPeak;$('fft-peak').classList.toggle('on',showPeak);
-  if(!showPeak)peakBins=null; else if(fftData?.bins)peakBins=fftData.bins.slice();
+  if(!showPeak){peakBins=null;peakStartHz=0;peakEndHz=0;}
+  else if(fftData?.bins){
+    peakBins=fftData.bins.slice();
+    peakStartHz=Number.isFinite(fftData.view_start_hz)?fftData.view_start_hz:(fftData.center_hz-fftData.bandwidth_hz/2);
+    peakEndHz=Number.isFinite(fftData.view_end_hz)?fftData.view_end_hz:(fftData.center_hz+fftData.bandwidth_hz/2);
+  }
   drawFft(null);
 };
 document.querySelectorAll('[data-win]').forEach(b=>b.onclick=()=>{
@@ -1011,13 +1358,44 @@ async function pollApi(){
 async function pollFft(){
   if(document.hidden||(state&&!state.fft_enabled))return;
   try{
-    const r=await fetch('/api/fft',{cache:'no-store'});
+    const v=getDesiredView();
+    const url=(v.reqSpanHz>0&&v.centerHz>0)?`/api/fft?center=${Math.round(v.centerHz)}&span=${Math.round(v.reqSpanHz)}`:'/api/fft';
+    const r=await fetch(url,{cache:'no-store'});
     if(!r.ok)return;
     const j=await r.json();
     fftData=j;
-    if(Array.isArray(j.bins)){
-      if(!peakBins||peakBins.length!==j.bins.length)peakBins=j.bins.slice();
-      else if(showPeak){for(let i=0;i<j.bins.length;i++)if(j.bins[i]>peakBins[i])peakBins[i]=j.bins[i];}
+    if(Array.isArray(j.bins)&&j.bins.length){
+      const bStart=Number.isFinite(j.view_start_hz)?j.view_start_hz:(j.center_hz-j.bandwidth_hz/2);
+      const bEnd=Number.isFinite(j.view_end_hz)?j.view_end_hz:(j.center_hz+j.bandwidth_hz/2);
+      if(!peakBins||peakBins.length!==j.bins.length||Math.abs(peakStartHz-bStart)>1||Math.abs(peakEndHz-bEnd)>1){
+        peakBins=j.bins.slice();peakStartHz=bStart;peakEndHz=bEnd;
+      }else if(showPeak){
+        for(let i=0;i<j.bins.length;i++)if(j.bins[i]>peakBins[i])peakBins[i]=j.bins[i];
+      }
+      if(j.sdr_started!==false&&bEnd>bStart){
+        const tSec=Math.floor(j.server_time||((Date.now()+srvOffsetMs)/1000));
+        const n=j.bins.length;
+        const last=wfHistory.length?wfHistory[wfHistory.length-1]:null;
+        if(last&&last.t===tSec&&last.bins.length===n&&Math.abs(last.fStart-bStart)<2&&Math.abs(last.fEnd-bEnd)<2){
+          for(let i=0;i<n;i++){
+            const q=Math.round(j.bins[i]*10);
+            if(q>last.bins[i])last.bins[i]=q;
+          }
+        }else{
+          const arr=new Int16Array(n);
+          for(let i=0;i<n;i++)arr[i]=Math.round(j.bins[i]*10);
+          wfHistory.push({t:tSec,fStart:bStart,fEnd:bEnd,bins:arr});
+          const cutoff=tSec-WF_MAX_SEC;
+          while(wfHistory.length&&wfHistory[0].t<cutoff)wfHistory.shift();
+        }
+        const finite=j.bins.filter(Number.isFinite);
+        if(finite.length){
+          finite.sort((a,b)=>a-b);
+          const p25=finite[Math.floor(finite.length*0.25)];
+          wfFloorDb=(wfFloorDb==null||!Number.isFinite(wfFloorDb))?p25:(wfFloorDb*0.85+p25*0.15);
+        }
+        wfDirty=true;
+      }
     }
     drawFft(null);
   }catch(_){}

@@ -105,10 +105,11 @@ namespace satdump
         general_mutex.unlock();
     }
 
-    void ObjectTracker::setObject(TrackingMode mode, int objid)
+    void ObjectTracker::setObject(TrackingMode mode, int objid, const std::string &display_name)
     {
         general_mutex.lock();
         tracking_mode = TRACKING_NONE;
+        custom_satellite_name = (mode == TRACKING_SATELLITE) ? display_name : "";
 
         if (mode == TRACKING_HORIZONS)
         {
