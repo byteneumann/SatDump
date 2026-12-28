@@ -28,7 +28,7 @@ namespace
         return out;
     }
 
-    bool parse_query_double(const std::string &uri, const std::string &key, double &out)
+    bool parse_query_str(const std::string &uri, const std::string &key, std::string &out)
     {
         auto qpos = uri.find('?');
         if (qpos == std::string::npos)
@@ -42,26 +42,34 @@ namespace
             std::string pair = (amp == std::string::npos) ? q.substr(pos) : q.substr(pos, amp - pos);
             if (pair.rfind(prefix, 0) == 0)
             {
-                std::string val = pair.substr(prefix.size());
-                try
-                {
-                    size_t idx = 0;
-                    double d = std::stod(val, &idx);
-                    if (idx > 0 && std::isfinite(d))
-                    {
-                        out = d;
-                        return true;
-                    }
-                }
-                catch (const std::exception &)
-                {
-                    return false;
-                }
-                return false;
+                out = pair.substr(prefix.size());
+                return true;
             }
             if (amp == std::string::npos)
                 break;
             pos = amp + 1;
+        }
+        return false;
+    }
+
+    bool parse_query_double(const std::string &uri, const std::string &key, double &out)
+    {
+        std::string val;
+        if (!parse_query_str(uri, key, val))
+            return false;
+        try
+        {
+            size_t idx = 0;
+            double d = std::stod(val, &idx);
+            if (idx > 0 && std::isfinite(d))
+            {
+                out = d;
+                return true;
+            }
+        }
+        catch (const std::exception &)
+        {
+            return false;
         }
         return false;
     }
@@ -168,7 +176,6 @@ void AutoTrackApp::setup_webserver()
                 parse_query_double(uri, "center", req_center);
                 if (parse_query_double(uri, "span", req_span) && req_span < 0.0)
                     req_span = 0.0;
-                update_fft_for_span(req_span);
                 nlohmann::json d = fft_plot ? fft_plot->getData(512, req_center, req_span) : nlohmann::json::object();
                 if ((!d.contains("center_hz") || d["center_hz"].get<double>() == 0) && source_ptr)
                     d["center_hz"] = (double)frequency_hz;
@@ -177,6 +184,16 @@ void AutoTrackApp::setup_webserver()
                 d["sdr_started"] = is_started;
                 d["server_time"] = satdump::getTime();
                 return d.dump();
+            };
+
+            webserver::handle_callback_waterfall = [this](std::string uri) -> std::vector<uint8_t>
+            {
+                std::string mode;
+                parse_query_str(uri, "mode", mode);
+                double win_d = 120.0;
+                parse_query_double(uri, "win", win_d);
+                int win_sec = std::clamp((int)std::lround(win_d), 1, WF_MAX_SECONDS);
+                return serialize_waterfall(mode == "doppler", win_sec);
             };
         }
 
@@ -414,15 +431,13 @@ tr.pass-row.hl{opacity:1;background:rgba(76,201,240,.18);box-shadow:inset 3px 0 
       <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
         <div class="btn-grp" title="Frequency span">
           <button type="button" class="btn on" data-span="0">Full</button>
-          <button type="button" class="btn" data-span="200000">&plusmn;100<span class="hide-sm"> </span>k<span class="hide-sm">Hz</span></button>
-          <button type="button" class="btn" data-span="50000">&plusmn;25<span class="hide-sm"> </span>k<span class="hide-sm">Hz</span></button>
           <button type="button" class="btn" data-span="doppler" id="span-doppler" title="Zoom to 2x expected pass Doppler shift">Doppler</button>
         </div>
         <div class="btn-grp" title="Compressed waterfall window">
           <button type="button" class="btn" data-wf="0">WF Off</button>
-          <button type="button" class="btn" data-wf="120">2m</button>
-          <button type="button" class="btn on" data-wf="300">5m</button>
-          <button type="button" class="btn" data-wf="900">15m</button>
+          <button type="button" class="btn on" data-wf="120">2m</button>
+          <button type="button" class="btn" data-wf="300">5m</button>
+          <button type="button" class="btn" data-wf="600">10m</button>
         </div>
         <button type="button" class="btn" id="fft-peak" style="border:1px solid var(--line);border-radius:6px">Peak<span class="hide-sm"> Hold</span></button>
       </div>
@@ -464,12 +479,31 @@ tr.pass-row.hl{opacity:1;background:rgba(76,201,240,.18);box-shadow:inset 3px 0 
 const C_KM_S=299792.458;
 const $=id=>document.getElementById(id);
 const tip=$('tip');
-let state=null,fftData=null,peakBins=null,peakStartHz=0,peakEndHz=0,showPeak=false;
-let spanMode='0',wfWinSec=300,tlWinSec=43200,selectedPassKey='',hoverPassKey='',tzMode='utc',tzInitialized=false,srvOffsetMs=0;
+const PREF_KEY='satdump_live_prefs_v1';
+function loadPrefs(){
+  try{
+    const raw=localStorage.getItem(PREF_KEY);
+    return raw?JSON.parse(raw):{};
+  }catch(_){return {};}
+}
+function savePrefs(){
+  try{
+    localStorage.setItem(PREF_KEY,JSON.stringify({spanMode,wfWinSec,showPeak,tlWinSec,tzMode}));
+  }catch(_){}
+}
+const savedPrefs=loadPrefs();
+let state=null,fftData=null,peakBins=null,peakStartHz=0,peakEndHz=0;
+let showPeak=Boolean(savedPrefs.showPeak);
+let spanMode=(savedPrefs.spanMode==='doppler')?'doppler':'0';
+let wfWinSec=[0,120,300,600].includes(Number(savedPrefs.wfWinSec))?Number(savedPrefs.wfWinSec):120;
+let tlWinSec=[43200,86400,172800].includes(Number(savedPrefs.tlWinSec))?Number(savedPrefs.tlWinSec):43200;
+let tzMode=(savedPrefs.tzMode==='local'||savedPrefs.tzMode==='utc')?savedPrefs.tzMode:'utc';
+let tzInitialized=(savedPrefs.tzMode==='local'||savedPrefs.tzMode==='utc');
+let selectedPassKey='',hoverPassKey='',srvOffsetMs=0;
 let lastFftMeta={centerHz:0,bwHz:0,targetHz:0,specH:0,wfTop:0,wfH:0,nowSec:0,padL:46,padT:12,padB:20,pw:0,wfCurves:[]};
 let wfHistory=[],wfFloorDb=null,wfDirty=true;
 let wfCanvas=document.createElement('canvas'),wfKey='';
-const WF_MAX_SEC=920;
+const WF_MAX_SEC=620;
 const WF_LUT=(()=>{
   const stops=[
     [0.00, 9,  12,  17],
@@ -688,17 +722,20 @@ function rebuildWaterfallCanvas(pw,wfH,viewStart,viewEnd,nowSec){
   grid.fill(-1e9);
   const tMin=nowSec-wfWinSec;
   const viewBw=viewEnd-viewStart;
+  const rowTmp=new Float32Array(pw);
   for(let i=0;i<wfHistory.length;i++){
     const s=wfHistory[i];
-    if(s.t<tMin||s.t>nowSec+1)continue;
-    const r=Math.max(0,Math.min(wfH-1,Math.floor(((nowSec-s.t)/wfWinSec)*wfH)));
+    if(s.t+1<tMin||s.t>nowSec+1)continue;
+    const rTop=Math.max(0,Math.floor(((nowSec-(s.t+1))/wfWinSec)*wfH));
+    let rBot=Math.min(wfH-1,Math.ceil(((nowSec-s.t)/wfWinSec)*wfH)-1);
+    if(rBot<rTop)rBot=rTop;
     const sb=s.bins,n=sb.length;
     if(!n||s.fEnd<=s.fStart)continue;
     if(s.fEnd<viewStart||s.fStart>viewEnd)continue;
     const sBw=s.fEnd-s.fStart;
-    const rowOff=r*pw;
     const cStart=Math.max(0,Math.floor(((s.fStart-viewStart)/viewBw)*pw));
     const cEnd=Math.min(pw-1,Math.ceil(((s.fEnd-viewStart)/viewBw)*pw));
+    rowTmp.fill(-1e9,cStart,cEnd+1);
     for(let c=cStart;c<=cEnd;c++){
       const fLo=viewStart+(c/pw)*viewBw;
       const fHi=viewStart+((c+1)/pw)*viewBw;
@@ -708,12 +745,17 @@ function rebuildWaterfallCanvas(pw,wfH,viewStart,viewEnd,nowSec){
       if(i1>n)i1=n;
       if(i1<=i0){
         const ic=Math.max(0,Math.min(n-1,Math.floor((((fLo+fHi)*0.5-s.fStart)/sBw)*n)));
-        const val=sb[ic]*0.1;
-        if(val>grid[rowOff+c])grid[rowOff+c]=val;
+        rowTmp[c]=sb[ic]*0.1;
       }else{
         let mx=-1e9;
         for(let k=i0;k<i1;k++){const val=sb[k]*0.1;if(val>mx)mx=val;}
-        if(mx>grid[rowOff+c])grid[rowOff+c]=mx;
+        rowTmp[c]=mx;
+      }
+    }
+    for(let r=rTop;r<=rBot;r++){
+      const rowOff=r*pw;
+      for(let c=cStart;c<=cEnd;c++){
+        if(rowTmp[c]>grid[rowOff+c])grid[rowOff+c]=rowTmp[c];
       }
     }
   }
@@ -1076,7 +1118,7 @@ function drawFft(hoverPx=null){
       wfKey=curWfKey;
     }
     ctx.drawImage(wfCanvas,padL,wfTop);
-    const tStep=wfWinSec<=120?30:(wfWinSec<=300?60:300);
+    const tStep=wfWinSec<=120?30:(wfWinSec<=300?60:120);
     ctx.font=(W<420?'9':'10')+'px ui-monospace,monospace';
     ctx.fillStyle='#7e8ba3';ctx.strokeStyle='rgba(255,255,255,0.08)';ctx.lineWidth=1;
     for(let age=0;age<=wfWinSec;age+=tStep){
@@ -1315,18 +1357,32 @@ function renderPassTable(){
 
 if($('polar-preview-clear'))$('polar-preview-clear').onclick=()=>{selectedPassKey='';renderPolar();renderTimeline();renderPassTable();};
 
-$('tz-utc').onclick=()=>{tzMode='utc';$('tz-utc').classList.add('on');$('tz-loc').classList.remove('on');updateClock();renderStatus();};
-$('tz-loc').onclick=()=>{tzMode='local';$('tz-loc').classList.add('on');$('tz-utc').classList.remove('on');updateClock();renderStatus();};
+function syncPrefButtons(){
+  document.querySelectorAll('[data-span]').forEach(x=>x.classList.toggle('on',x.dataset.span===spanMode));
+  document.querySelectorAll('[data-wf]').forEach(x=>x.classList.toggle('on',Number(x.dataset.wf)===wfWinSec));
+  document.querySelectorAll('[data-win]').forEach(x=>x.classList.toggle('on',Number(x.dataset.win)===tlWinSec));
+  if($('fft-peak'))$('fft-peak').classList.toggle('on',showPeak);
+  if($('tz-utc'))$('tz-utc').classList.toggle('on',tzMode==='utc');
+  if($('tz-loc'))$('tz-loc').classList.toggle('on',tzMode==='local');
+}
+syncPrefButtons();
+
+$('tz-utc').onclick=()=>{tzMode='utc';tzInitialized=true;syncPrefButtons();savePrefs();updateClock();renderStatus();};
+$('tz-loc').onclick=()=>{tzMode='local';tzInitialized=true;syncPrefButtons();savePrefs();updateClock();renderStatus();};
 document.querySelectorAll('[data-span]').forEach(b=>b.onclick=()=>{
-  document.querySelectorAll('[data-span]').forEach(x=>x.classList.remove('on'));
-  b.classList.add('on');spanMode=b.dataset.span||'0';wfDirty=true;drawFft(null);pollFft();
+  spanMode=(b.dataset.span==='doppler')?'doppler':'0';
+  syncPrefButtons();savePrefs();
+  wfFloorDb=null;wfHistory=[];wfDirty=true;drawFft(null);
+  pollFft();fetchWaterfall();
 });
 document.querySelectorAll('[data-wf]').forEach(b=>b.onclick=()=>{
-  document.querySelectorAll('[data-wf]').forEach(x=>x.classList.remove('on'));
-  b.classList.add('on');wfWinSec=Number(b.dataset.wf)||0;wfDirty=true;drawFft(null);
+  wfWinSec=[0,120,300,600].includes(Number(b.dataset.wf))?Number(b.dataset.wf):120;
+  syncPrefButtons();savePrefs();
+  wfDirty=true;drawFft(null);
+  if(wfWinSec>0)fetchWaterfall();
 });
 $('fft-peak').onclick=()=>{
-  showPeak=!showPeak;$('fft-peak').classList.toggle('on',showPeak);
+  showPeak=!showPeak;syncPrefButtons();savePrefs();
   if(!showPeak){peakBins=null;peakStartHz=0;peakEndHz=0;}
   else if(fftData?.bins){
     peakBins=fftData.bins.slice();
@@ -1336,9 +1392,53 @@ $('fft-peak').onclick=()=>{
   drawFft(null);
 };
 document.querySelectorAll('[data-win]').forEach(b=>b.onclick=()=>{
-  document.querySelectorAll('[data-win]').forEach(x=>x.classList.remove('on'));
-  b.classList.add('on');tlWinSec=Number(b.dataset.win)||43200;renderTimeline();
+  tlWinSec=[43200,86400,172800].includes(Number(b.dataset.win))?Number(b.dataset.win):43200;
+  syncPrefButtons();savePrefs();renderTimeline();
 });
+
+let wfFetching=false;
+async function fetchWaterfall(){
+  if(wfFetching||wfWinSec<=0||(state&&!state.fft_enabled))return;
+  const reqMode=(spanMode==='doppler')?'doppler':'full';
+  wfFetching=true;
+  try{
+    const r=await fetch(`/api/waterfall?mode=${reqMode}&win=${wfWinSec}`,{cache:'no-store'});
+    if(!r.ok)return;
+    const buf=await r.arrayBuffer();
+    if(buf.byteLength<16)return;
+    const dv=new DataView(buf);
+    const magic=dv.getUint32(0,true);
+    if(magic!==0x57464231)return;
+    const count=dv.getUint32(4,true);
+    const nBins=dv.getUint32(8,true);
+    const rowBytes=24+nBins*2;
+    if(nBins===0||buf.byteLength<16+count*rowBytes)return;
+    // Discard stale response if user switched span mode mid-flight
+    if(((spanMode==='doppler')?'doppler':'full')!==reqMode)return;
+    const rows=[];
+    let off=16;
+    for(let i=0;i<count;i++){
+      const t=dv.getFloat64(off,true);
+      const fStart=dv.getFloat64(off+8,true);
+      const fEnd=dv.getFloat64(off+16,true);
+      const bins=new Int16Array(buf,off+24,nBins).slice();
+      rows.push({t,fStart,fEnd,bins});
+      off+=rowBytes;
+    }
+    wfHistory=rows;
+    if(rows.length){
+      const newest=rows[rows.length-1].bins;
+      const vals=Array.from(newest,v=>v*0.1).filter(Number.isFinite);
+      if(vals.length){
+        vals.sort((a,b)=>a-b);
+        wfFloorDb=vals[Math.floor(vals.length*0.25)];
+      }
+    }
+    wfDirty=true;
+    drawFft(null);
+  }catch(_){}
+  finally{wfFetching=false;}
+}
 
 async function pollApi(){
   try{
@@ -1376,6 +1476,7 @@ async function pollFft(){
         const tSec=Math.floor(j.server_time||((Date.now()+srvOffsetMs)/1000));
         const n=j.bins.length;
         const last=wfHistory.length?wfHistory[wfHistory.length-1]:null;
+        const needHeal=(wfWinSec>0&&(!last||(tSec-last.t)>2));
         if(last&&last.t===tSec&&last.bins.length===n&&Math.abs(last.fStart-bStart)<2&&Math.abs(last.fEnd-bEnd)<2){
           for(let i=0;i<n;i++){
             const q=Math.round(j.bins[i]*10);
@@ -1395,6 +1496,7 @@ async function pollFft(){
           wfFloorDb=(wfFloorDb==null||!Number.isFinite(wfFloorDb))?p25:(wfFloorDb*0.85+p25*0.15);
         }
         wfDirty=true;
+        if(needHeal)fetchWaterfall();
       }
     }
     drawFft(null);
@@ -1418,11 +1520,17 @@ function setTrackMode(on){
 if($('track-toggle'))$('track-toggle').onclick=()=>setTrackMode(!document.body.classList.contains('track-mode'));
 if($('track-exit'))$('track-exit').onclick=()=>setTrackMode(false);
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.body.classList.contains('track-mode'))setTrackMode(false);});
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&document.body.classList.contains('track-mode'))reqWakeLock();});
+document.addEventListener('visibilitychange',()=>{
+  if(!document.hidden){
+    if(document.body.classList.contains('track-mode'))reqWakeLock();
+    if(wfWinSec>0)fetchWaterfall();
+  }
+});
+window.addEventListener('focus',()=>{if(wfWinSec>0)fetchWaterfall();});
 if(typeof ResizeObserver==='function'&&$('fft-cv')){new ResizeObserver(()=>drawFft(null)).observe($('fft-cv'));}
 window.addEventListener('resize',()=>{updateClock();drawFft(null);});
 if(location.search.includes('track=1')||location.hash==='#track')setTrackMode(true);
-pollApi();pollFft();
+pollApi().then(()=>{pollFft();fetchWaterfall();});
 setInterval(pollApi,1000);
 setInterval(pollFft,500);
 setInterval(updateClock,250);
@@ -1447,13 +1555,88 @@ void AutoTrackApp::stop_webserver()
 
 void AutoTrackApp::web_heartbeat()
 {
-    if (web_fft_is_enabled)
+    if (!fft || !fft_plot)
+        return;
+
+    double now = satdump::getTime();
+    auto ti = object_tracker.getTimingInfo();
+
+    bool has_vfos = false;
     {
-        if (time(0) - web_last_fft_access > 10)
+        std::lock_guard<std::mutex> lk(vfos_mtx);
+        has_vfos = !vfo_list.empty();
+    }
+    bool busy = is_processing || is_recording || has_vfos;
+
+    bool in_active_pass = busy || (ti.next_aos_time > 0.0 && ti.next_los_time > 0.0 && now >= ti.next_aos_time && now <= ti.next_los_time);
+    bool in_prerecord = (!in_active_pass && ti.next_aos_time > 0.0 && now >= ti.next_aos_time - WF_PRERECORD_SEC && now < ti.next_aos_time);
+    bool in_post_los = (last_pass_los_time > 0.0 && now <= last_pass_los_time + WF_POST_LOS_SEC);
+    bool in_pass_window = in_active_pass || in_prerecord || in_post_los;
+
+    if (in_prerecord && !busy)
+    {
+        if (!is_started)
         {
-            splitter->set_enabled("fft", false);
-            web_fft_is_enabled = false;
-            logger->trace("Shutting down FFT");
+            if (next_target_freq_hz > 0)
+                frequency_hz = next_target_freq_hz;
+            start_device();
+            if (is_started)
+            {
+                prerecord_started_sdr = true;
+                logger->info("Waterfall prerecord: started SDR at %.4f MHz for upcoming pass", frequency_hz / 1e6);
+            }
         }
+        else if (next_target_freq_hz > 0 && frequency_hz != next_target_freq_hz)
+        {
+            set_frequency(next_target_freq_hz);
+            logger->info("Waterfall prerecord: pre-tuned SDR to %.4f MHz for upcoming pass", next_target_freq_hz / 1e6);
+        }
+    }
+    else if (prerecord_started_sdr && !in_pass_window && !busy)
+    {
+        prerecord_started_sdr = false;
+        if (auto_scheduler.getAutoTrackCfg().stop_sdr_when_idle)
+        {
+            stop_device();
+            logger->info("Waterfall prerecord: stopped idle SDR");
+        }
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(wf_mtx);
+        wf_full_center_hz = (double)frequency_hz;
+        wf_full_bw_hz = (double)(source_ptr ? source_ptr->get_samplerate() : current_samplerate);
+        double f0 = (next_target_freq_hz > 0) ? (double)next_target_freq_hz : wf_full_center_hz;
+        double rr_min = ti.min_range_rate;
+        double rr_max = ti.max_range_rate;
+        if (rr_min == 0.0 && rr_max == 0.0 && f0 > 0.0)
+        {
+            rr_min = -7.6;
+            rr_max = 7.6;
+        }
+        double df_low = -f0 * rr_max / 299792.458;
+        double df_high = -f0 * rr_min / 299792.458;
+        double max_shift = std::max({std::abs(df_low), std::abs(df_high), (df_high - df_low) * 0.5});
+        double dop_span = std::max(4000.0, std::round(4.0 * max_shift));
+        if (wf_full_bw_hz > 0.0 && dop_span > wf_full_bw_hz)
+            dop_span = wf_full_bw_hz;
+        wf_dop_center_hz = f0;
+        wf_dop_span_hz = dop_span;
+    }
+
+    bool web_active = (web_last_fft_access > 0 && (time(nullptr) - web_last_fft_access) <= 10);
+    bool want_fft = is_started;
+
+    if (want_fft && !web_fft_is_enabled)
+    {
+        splitter->set_enabled("fft", true);
+        web_fft_is_enabled = true;
+        logger->trace("Enabling FFT (web=%d pass=%d)", (int)web_active, (int)in_pass_window);
+    }
+    else if (!want_fft && web_fft_is_enabled)
+    {
+        splitter->set_enabled("fft", false);
+        web_fft_is_enabled = false;
+        logger->trace("Shutting down FFT");
     }
 }

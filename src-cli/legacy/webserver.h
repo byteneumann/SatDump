@@ -14,6 +14,7 @@ namespace webserver
     extern std::function<std::vector<uint8_t>()> handle_callback_polarplot;
     extern std::function<std::vector<uint8_t>()> handle_callback_fft;
     extern std::function<std::string(std::string)> handle_callback_fft_json;
+    extern std::function<std::vector<uint8_t>(std::string)> handle_callback_waterfall;
     extern std::function<std::vector<uint8_t>()> handle_callback_schedule;
 
     extern bool add_polarplot_handler;

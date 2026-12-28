@@ -5,6 +5,20 @@
 
 namespace satdump
 {
+    ObjectTracker::TrackerTimingInfo ObjectTracker::getTimingInfo()
+    {
+        std::lock_guard<std::mutex> lock(general_mutex);
+        std::lock_guard<std::mutex> pass_lock(upcoming_passes_mtx);
+        TrackerTimingInfo info;
+        if (tracking_mode == TRACKING_SATELLITE)
+            info.norad = current_satellite_norad > 0 ? current_satellite_norad : 0;
+        info.next_aos_time = next_aos_time;
+        info.next_los_time = next_los_time;
+        info.min_range_rate = next_pass_min_range_rate;
+        info.max_range_rate = next_pass_max_range_rate;
+        return info;
+    }
+
     nlohmann::json ObjectTracker::getStatus()
     {
         std::lock_guard<std::mutex> lock(general_mutex);

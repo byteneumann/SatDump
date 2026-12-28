@@ -1,5 +1,7 @@
 #pragma once
 
+#include <array>
+#include <deque>
 #include <memory>
 
 #include "common/dsp/fft/fft_pan.h"
@@ -67,9 +69,39 @@ private:
     int active_fft_size = 8192, active_fft_rate = 30;
     float active_fft_avgn = 10.0f;
     std::mutex fft_cfg_mtx;
-    void update_fft_for_span(double span_hz);
+    void configure_fft_settings(uint64_t samplerate);
     std::unique_ptr<dsp::FFTPanBlock> fft;
     std::unique_ptr<satdump::widgets::FFTPlot> fft_plot;
+
+private: // Server-side compressed waterfall history (Full + Doppler, 10 min each)
+    static constexpr int WF_BINS = 512;
+    static constexpr int WF_MAX_SECONDS = 600;
+    static constexpr double WF_PRERECORD_SEC = 120.0;
+    static constexpr double WF_POST_LOS_SEC = 60.0;
+
+    struct WaterfallRow
+    {
+        int64_t t = 0;
+        double f_start = 0;
+        double f_end = 0;
+        std::array<int16_t, WF_BINS> bins{}; // dB * 10
+    };
+
+    std::mutex wf_mtx;
+    std::deque<WaterfallRow> wf_full;
+    std::deque<WaterfallRow> wf_doppler;
+    double wf_full_center_hz = 0;
+    double wf_full_bw_hz = 0;
+    double wf_dop_center_hz = 0;
+    double wf_dop_span_hz = 50000.0;
+    int wf_fft_size = 0;
+
+    uint64_t next_target_freq_hz = 0;
+    double last_pass_los_time = 0;
+    bool prerecord_started_sdr = false;
+
+    void record_waterfall_frame(const float *raw_bins);
+    std::vector<uint8_t> serialize_waterfall(bool doppler_mode, int window_sec);
 
 private:
     std::mutex live_pipeline_mtx;

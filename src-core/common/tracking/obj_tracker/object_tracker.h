@@ -169,6 +169,15 @@ namespace satdump
         std::function<void(double, double)> rotator_target_pos_updated_callback; //Todo: this calls from rotatorth_thread
 
     public: // Functions
+        struct TrackerTimingInfo
+        {
+            int norad = 0;
+            double next_aos_time = 0;
+            double next_los_time = 0;
+            double min_range_rate = 0;
+            double max_range_rate = 0;
+        };
+        TrackerTimingInfo getTimingInfo();
         nlohmann::json getStatus();
         nlohmann::json getPolarPlotData();
         image::Image getPolarPlotImg(int size = 256);

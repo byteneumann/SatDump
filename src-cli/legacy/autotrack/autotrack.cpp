@@ -77,6 +77,7 @@ AutoTrackApp::AutoTrackApp(nlohmann::json settings, nlohmann::json parameters, s
     source_ptr->open();
 
     set_frequency(initial_frequency);
+    next_target_freq_hz = initial_frequency;
 
     source_ptr->set_samplerate(samplerate);
     source_ptr->set_settings(parameters);
@@ -108,12 +109,10 @@ AutoTrackApp::AutoTrackApp(nlohmann::json settings, nlohmann::json parameters, s
 
         splitter->add_output("fft");
         fft = std::make_unique<dsp::FFTPanBlock>(splitter->get_output("fft"));
-        fft->set_fft_settings(active_fft_size, samplerate, active_fft_rate);
-        fft->avg_num = active_fft_avgn;
-
-        fft_plot = std::make_unique<satdump::widgets::FFTPlot>(fft->output_stream->writeBuf, active_fft_size, fft_min, fft_max, 40);
-        fft_plot->bandwidth = samplerate;
+        fft_plot = std::make_unique<satdump::widgets::FFTPlot>(nullptr, 1, fft_min, fft_max, 40);
+        configure_fft_settings(samplerate);
         fft_plot->frequency = initial_frequency;
+        fft->on_fft = [this](float *buf) { record_waterfall_frame(buf); };
         logger->critical("FFT GOOD!");
         fft->start();
     }
@@ -243,64 +242,172 @@ retry_vfo:
         udp_sink->stop();
 }
 
-void AutoTrackApp::update_fft_for_span(double span_hz)
+void AutoTrackApp::configure_fft_settings(uint64_t samplerate)
 {
     std::lock_guard<std::mutex> lock(fft_cfg_mtx);
-    if (!fft || !fft_plot)
-        return;
-
-    uint64_t sr = source_ptr ? source_ptr->get_samplerate() : current_samplerate;
-    if (sr == 0 && d_parameters.contains("samplerate"))
-        sr = d_parameters["samplerate"].get<uint64_t>();
-    if (sr == 0)
+    if (!fft || !fft_plot || samplerate == 0)
         return;
 
     int max_allowed = std::min(65536, dsp::STREAM_BUFFER_SIZE);
-    int target_size = fft_size;
-    int target_rate = fft_rate;
-    float target_avgn = fft_avgn;
+    int target_size = std::min(max_allowed, std::max(fft_size, 65536));
+    int max_unpadded_rate = std::max(2, (int)(samplerate / (uint64_t)target_size));
+    int target_rate = std::max(1, std::min({fft_rate, 6, max_unpadded_rate}));
+    float target_avgn = std::max(1.0f, std::min(fft_avgn, 3.0f));
 
-    if (span_hz > 0.0 && span_hz <= 45000.0)
-    {
-        target_size = std::min(max_allowed, std::max(fft_size, 65536));
-        target_rate = std::min(fft_rate, 6);
-        target_avgn = std::min(fft_avgn, 3.0f);
-    }
-    else if (span_hz > 0.0 && span_hz <= 100000.0)
-    {
-        target_size = std::min(max_allowed, std::max(fft_size, 32768));
-        target_rate = std::min(fft_rate, 8);
-        target_avgn = std::min(fft_avgn, 4.0f);
-    }
-    else if (span_hz > 0.0 && span_hz < 400000.0)
-    {
-        target_size = std::min(max_allowed, std::max(fft_size, 16384));
-        target_rate = std::min(fft_rate, 12);
-        target_avgn = std::min(fft_avgn, 6.0f);
-    }
-
-    int max_unpadded_rate = std::max(2, (int)(sr / (uint64_t)target_size));
-    target_rate = std::max(1, std::min(target_rate, max_unpadded_rate));
-    target_avgn = std::max(1.0f, target_avgn);
-
-    if (target_size != active_fft_size || target_rate != active_fft_rate || std::fabs(target_avgn - active_fft_avgn) > 0.01f)
+    if (wf_fft_size != target_size || active_fft_rate != target_rate || std::fabs(active_fft_avgn - target_avgn) > 0.01f)
     {
         if (target_size < active_fft_size)
         {
             fft_plot->set_size(target_size);
-            fft->set_fft_settings(target_size, sr, target_rate);
+            fft->set_fft_settings(target_size, samplerate, target_rate);
         }
         else
         {
-            fft->set_fft_settings(target_size, sr, target_rate);
+            fft->set_fft_settings(target_size, samplerate, target_rate);
             fft_plot->set_size(target_size);
         }
+        fft_plot->set_ptr(fft->output_stream->writeBuf);
         fft->avg_num = target_avgn;
         active_fft_size = target_size;
         active_fft_rate = target_rate;
         active_fft_avgn = target_avgn;
-        logger->debug("Adaptive FFT: size=%d rate=%d avg=%.1f (span=%.0f Hz)", target_size, target_rate, target_avgn, span_hz);
+        logger->info("Waterfall FFT configured: size=%d rate=%d Hz avg=%.1f (%.1f Hz/bin)",
+                     target_size, target_rate, target_avgn, (double)samplerate / (double)target_size);
     }
+    fft_plot->bandwidth = samplerate;
+
+    std::lock_guard<std::mutex> wlk(wf_mtx);
+    wf_fft_size = target_size;
+    wf_full_center_hz = (double)frequency_hz;
+    wf_full_bw_hz = (double)samplerate;
+    if (wf_dop_center_hz <= 0.0)
+        wf_dop_center_hz = (double)(next_target_freq_hz > 0 ? next_target_freq_hz : frequency_hz);
+}
+
+void AutoTrackApp::record_waterfall_frame(const float *raw_bins)
+{
+    std::lock_guard<std::mutex> lock(wf_mtx);
+    if (!is_started || raw_bins == nullptr || wf_fft_size <= 0 || wf_full_bw_hz <= 0.0 || wf_full_center_hz <= 0.0)
+        return;
+
+    int64_t t_sec = (int64_t)std::floor(satdump::getTime());
+    double f_start = wf_full_center_hz - wf_full_bw_hz * 0.5;
+    double f_end = wf_full_center_hz + wf_full_bw_hz * 0.5;
+
+    auto append_slice = [&](std::deque<WaterfallRow> &buf, double req_center, double req_span)
+    {
+        int bin_start = 0;
+        int bin_end = wf_fft_size;
+        if (req_span > 0.0)
+        {
+            double c = (req_center > 0.0) ? req_center : wf_full_center_hz;
+            double w0 = std::max(f_start, c - req_span * 0.5);
+            double w1 = std::min(f_end, c + req_span * 0.5);
+            if (w1 <= w0)
+                return;
+            bin_start = std::clamp((int)std::floor(((w0 - f_start) / wf_full_bw_hz) * wf_fft_size), 0, wf_fft_size - 1);
+            bin_end = std::clamp((int)std::ceil(((w1 - f_start) / wf_full_bw_hz) * wf_fft_size), bin_start + 1, wf_fft_size);
+        }
+
+        double view_start = f_start + ((double)bin_start / (double)wf_fft_size) * wf_full_bw_hz;
+        double view_end = f_start + ((double)bin_end / (double)wf_fft_size) * wf_full_bw_hz;
+        int slice_len = bin_end - bin_start;
+        if (slice_len <= 0)
+            return;
+
+        std::array<int16_t, WF_BINS> row_bins{};
+        if (slice_len <= WF_BINS)
+        {
+            for (int i = 0; i < WF_BINS; i++)
+            {
+                int k = std::clamp(bin_start + (int)std::floor(((i + 0.5) / (double)WF_BINS) * slice_len), bin_start, bin_end - 1);
+                float val = raw_bins[k];
+                float db = std::isfinite(val) ? val : fft_min;
+                row_bins[i] = (int16_t)std::clamp((int)std::lround(db * 10.0f), -32000, 32000);
+            }
+        }
+        else
+        {
+            double step = (double)slice_len / (double)WF_BINS;
+            for (int i = 0; i < WF_BINS; i++)
+            {
+                int k0 = bin_start + (int)std::floor(i * step);
+                int k1 = bin_start + (int)std::floor((i + 1) * step);
+                if (k1 <= k0)
+                    k1 = k0 + 1;
+                if (k1 > bin_end)
+                    k1 = bin_end;
+                float mx = fft_min;
+                bool any = false;
+                for (int k = k0; k < k1; k++)
+                {
+                    float val = raw_bins[k];
+                    if (std::isfinite(val) && (!any || val > mx))
+                    {
+                        mx = val;
+                        any = true;
+                    }
+                }
+                row_bins[i] = (int16_t)std::clamp((int)std::lround(mx * 10.0f), -32000, 32000);
+            }
+        }
+
+        if (!buf.empty() && buf.back().t == t_sec &&
+            std::abs(buf.back().f_start - view_start) < 2.0 &&
+            std::abs(buf.back().f_end - view_end) < 2.0)
+        {
+            auto &dst = buf.back().bins;
+            for (int i = 0; i < WF_BINS; i++)
+                if (row_bins[i] > dst[i])
+                    dst[i] = row_bins[i];
+        }
+        else
+        {
+            WaterfallRow row;
+            row.t = t_sec;
+            row.f_start = view_start;
+            row.f_end = view_end;
+            row.bins = row_bins;
+            buf.push_back(std::move(row));
+            while (!buf.empty() && (buf.front().t < t_sec - WF_MAX_SECONDS || buf.size() > (size_t)(WF_MAX_SECONDS + 5)))
+                buf.pop_front();
+        }
+    };
+
+    append_slice(wf_full, 0.0, 0.0);
+    append_slice(wf_doppler, wf_dop_center_hz, wf_dop_span_hz);
+}
+
+std::vector<uint8_t> AutoTrackApp::serialize_waterfall(bool doppler_mode, int window_sec)
+{
+    int win = std::clamp(window_sec, 1, WF_MAX_SECONDS);
+    int64_t cutoff = (int64_t)std::floor(satdump::getTime()) - win;
+
+    std::lock_guard<std::mutex> lock(wf_mtx);
+    const auto &buf = doppler_mode ? wf_doppler : wf_full;
+
+    uint32_t count = 0;
+    for (const auto &row : buf)
+        if (row.t >= cutoff)
+            count++;
+
+    const size_t row_bytes = sizeof(double) * 3 + sizeof(int16_t) * WF_BINS;
+    std::vector<uint8_t> out(16 + count * row_bytes);
+    uint32_t hdr[4] = {0x57464231u, count, (uint32_t)WF_BINS, 0u};
+    memcpy(out.data(), hdr, sizeof(hdr));
+
+    size_t off = 16;
+    for (const auto &row : buf)
+    {
+        if (row.t < cutoff)
+            continue;
+        double meta[3] = {(double)row.t, row.f_start, row.f_end};
+        memcpy(out.data() + off, meta, sizeof(meta));
+        off += sizeof(meta);
+        memcpy(out.data() + off, row.bins.data(), sizeof(int16_t) * WF_BINS);
+        off += sizeof(int16_t) * WF_BINS;
+    }
+    return out;
 }
 
 void AutoTrackApp::setup_schedular_callbacks()
@@ -308,12 +415,17 @@ void AutoTrackApp::setup_schedular_callbacks()
     auto_scheduler.eng_callback = [this](satdump::AutoTrackCfg autotrack_cfg, satdump::SatellitePass, satdump::TrackedObject obj)
     {
         // logger->critical(obj.norad);
+        if (!obj.downlinks.empty())
+            next_target_freq_hz = obj.downlinks[0].frequency;
         object_tracker.setMinElevation(std::max(autotrack_cfg.autotrack_min_elevation, obj.min_elevation));
         object_tracker.setObject(object_tracker.TRACKING_SATELLITE, obj.norad, obj.name);
     };
 
     auto_scheduler.aos_callback = [this](satdump::AutoTrackCfg autotrack_cfg, satdump::SatellitePass, satdump::TrackedObject obj)
     {
+        prerecord_started_sdr = false;
+        if (!obj.downlinks.empty())
+            next_target_freq_hz = obj.downlinks[0].frequency;
         object_tracker.setMinElevation(std::max(autotrack_cfg.autotrack_min_elevation, obj.min_elevation));
         object_tracker.setObject(object_tracker.TRACKING_SATELLITE, obj.norad, obj.name);
 
@@ -393,6 +505,7 @@ void AutoTrackApp::setup_schedular_callbacks()
 
     auto_scheduler.los_callback = [this](satdump::AutoTrackCfg autotrack_cfg, satdump::SatellitePass, satdump::TrackedObject obj)
     {
+        last_pass_los_time = satdump::getTime();
         if (autotrack_cfg.multi_mode || obj.downlinks.size() > 1)
         {
             for (auto &dl : obj.downlinks)

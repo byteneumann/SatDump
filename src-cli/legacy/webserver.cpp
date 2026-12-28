@@ -12,6 +12,7 @@ namespace webserver
     nng_http_handler *handler_polarplot;
     nng_http_handler *handler_fft;
     nng_http_handler *handler_fft_json;
+    nng_http_handler *handler_waterfall;
     nng_http_handler *handler_schedule;
 
     bool is_active = false;
@@ -32,6 +33,9 @@ namespace webserver
 
     std::function<std::string(std::string)> handle_callback_fft_json = [](std::string) -> std::string
     { return "{}"; };
+
+    std::function<std::vector<uint8_t>(std::string)> handle_callback_waterfall = [](std::string) -> std::vector<uint8_t>
+    { return {}; };
 
     std::function<std::vector<uint8_t>()> handle_callback_schedule = []() -> std::vector<uint8_t>
     { return {}; };
@@ -124,6 +128,24 @@ namespace webserver
         request_mutex.unlock();
     }
 
+    // HTTP Handler for binary waterfall history
+    void http_handle_waterfall(nng_aio *aio)
+    {
+        request_mutex.lock();
+
+        std::string uri = nng_http_req_get_uri((nng_http_req *)nng_aio_get_input(aio, 0));
+        std::vector<uint8_t> data = handle_callback_waterfall(uri);
+
+        nng_http_res *res;
+        nng_http_res_alloc(&res);
+        nng_http_res_copy_data(res, data.data(), data.size());
+        nng_http_res_set_header(res, "Content-Type", "application/octet-stream");
+        nng_http_res_set_header(res, "Cache-Control", "no-store");
+        nng_aio_set_output(aio, 0, res);
+        nng_aio_finish(aio, 0);
+        request_mutex.unlock();
+    }
+
     // HTTP Handler for Schedule
     void http_handle_schedule(nng_aio *aio)
     {
@@ -168,6 +190,10 @@ namespace webserver
             nng_http_handler_alloc(&handler_fft_json, "/api/fft", http_handle_fft_json);
             nng_http_handler_set_method(handler_fft_json, "GET");
             nng_http_server_add_handler(http_server, handler_fft_json);
+
+            nng_http_handler_alloc(&handler_waterfall, "/api/waterfall", http_handle_waterfall);
+            nng_http_handler_set_method(handler_waterfall, "GET");
+            nng_http_server_add_handler(http_server, handler_waterfall);
 
             nng_http_handler_alloc(&handler_schedule, "/schedule.jpeg", http_handle_schedule);
             nng_http_handler_set_method(handler_schedule, "GET");

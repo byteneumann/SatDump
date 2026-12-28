@@ -25,17 +25,17 @@ void AutoTrackApp::start_device()
 
         if (d_parameters.contains("fft_enable") && d_parameters["fft_enable"])
         {
-            std::lock_guard<std::mutex> lock(fft_cfg_mtx);
-            fft->set_fft_settings(active_fft_size, get_samplerate(), active_fft_rate);
-            fft->avg_num = active_fft_avgn;
-            fft_plot->set_size(active_fft_size);
-            // waterfall_plot->set_rate(fft_rate, waterfall_rate);
-            fft_plot->bandwidth = get_samplerate();
+            configure_fft_settings(get_samplerate());
         }
 
         splitter->input_stream = /*current_decimation > 1 ? decim_ptr->output_stream :*/ source_ptr->output_stream;
         splitter->start();
         is_started = true;
+        if (fft)
+        {
+            splitter->set_enabled("fft", true);
+            web_fft_is_enabled = true;
+        }
     }
     catch (std::runtime_error &e)
     {
@@ -48,6 +48,11 @@ void AutoTrackApp::stop_device()
     if (!is_started)
         return;
 
+    if (fft && web_fft_is_enabled)
+    {
+        splitter->set_enabled("fft", false);
+        web_fft_is_enabled = false;
+    }
     splitter->stop_tmp();
     // if (current_decimation > 1)
     //     decim_ptr->stop();
